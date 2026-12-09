@@ -408,7 +408,8 @@ The TURN test adds `hpb_live_turn_check_ok{transport,port}`, `hpb_live_turn_allo
 | “HPB processes not visible” | `pid: "service:hpb"` missing |
 | “Cannot read file descriptors” | hpb-live does not run with the UID of the HPB processes: use the `user:` value from the message (AIO talk: `"1000:122"`) |
 | Dashboard unreachable after an HPB update | `docker compose up -d --force-recreate hpb-live` |
-| Live view stalls behind a proxy | The proxy buffers responses; disable buffering for `/api/live` |
+| Header shows “polling” instead of “live” | The live stream (`/api/live`, Server-Sent Events) delivers nothing, so the dashboard polls every few seconds instead and reconnects the stream with backoff. Usually a proxy buffers or compresses it: `proxy_buffering off;` and no `gzip` for `text/event-stream`; antivirus or corporate web filters on the client can do the same |
+| Header shows “no updates for …” | Neither the stream nor polling gets data: hpb-live is not running or not reachable (e.g. stopped after an HPB restart, see step 2) |
 
 Almost all media connections show as **TURN** relayed: this is expected with the AIO
 container, because Janus only has container-internal addresses and clients reach it through

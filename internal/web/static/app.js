@@ -313,6 +313,8 @@ const state = {
   charts: [],
   snapshot: null,
   lastUpdate: 0,
+  lastSource: "",   // "stream" or "poll"
+  live: { es: null, started: 0, lastEvent: 0, retryMs: 20000, polling: false, pollAt: 0 },
   expanded: new Set(),
   historyTimer: null,
 };
@@ -670,9 +672,10 @@ function renderDetails(s) {
   ])));
 }
 
-function renderLive(s) {
+function renderLive(s, source) {
   state.snapshot = s;
   state.lastUpdate = Date.now();
+  state.lastSource = source || "stream";
   document.getElementById("hpb-version").textContent = s.version;
   document.getElementById("footer").textContent = "hpb-live " + s.version + " · updated every " + s.interval + " s";
   renderAlerts(s.alerts);
@@ -693,10 +696,21 @@ function updateLiveIndicator() {
   const age = (Date.now() - state.lastUpdate) / 1000;
   const interval = state.snapshot ? state.snapshot.interval : 5;
   const s = state.snapshot;
-  if (age > interval * 4) { dot.className = "dot down"; text.textContent = "no updates for " + fmtDuration(age); return; }
+  if (age > interval * 4) {
+    dot.className = "dot down";
+    text.textContent = "no updates for " + fmtDuration(age);
+    text.title = "Neither the live stream nor polling got data; is hpb-live running?";
+    return;
+  }
   const problem = s && (!s.signaling.ok || (s.janus.enabled && !s.janus.ok));
-  dot.className = "dot " + (problem ? "stale" : "ok");
-  text.textContent = (problem ? "degraded · " : "live · ") + new Date(state.lastUpdate).toLocaleTimeString();
+  const polled = state.lastSource === "poll";
+  dot.className = "dot " + (problem || polled ? "stale" : "ok");
+  const parts = [];
+  if (problem) parts.push("degraded");
+  if (polled) parts.push("polling");
+  if (!parts.length) parts.push("live");
+  text.textContent = parts.join(" · ") + " · " + new Date(state.lastUpdate).toLocaleTimeString();
+  text.title = polled ? "The live stream (api/live) delivers nothing, so the dashboard polls every " + interval + " s. A proxy may be buffering the stream; see README, troubleshooting." : "";
 }
 
 // ---------- history ----------
@@ -779,21 +793,64 @@ async function loadDaily() {
 
 // ---------- live stream ----------
 
+// The live stream can stall without an error event: a proxy that buffers it,
+// or a connection that died silently (e.g. hpb-live was restarted behind a
+// proxy). A watchdog then reconnects with backoff and polls api/snapshot in
+// the meantime, so the dashboard stays current either way.
 function connectLive() {
+  const L = state.live;
+  if (L.es) L.es.close();
   const es = new EventSource("api/live");
+  L.es = es;
+  L.started = Date.now();
   es.addEventListener("snapshot", (e) => {
-    try { renderLive(JSON.parse(e.data)); } catch (err) { console.error(err); }
+    if (L.es !== es) return;
+    L.lastEvent = Date.now();
+    L.retryMs = 20000;
+    L.polling = false;
+    try { renderLive(JSON.parse(e.data), "stream"); } catch (err) { console.error(err); }
   });
   es.onerror = () => {
+    if (L.es !== es) return;
     updateLiveIndicator();
     // A 401 closes the stream permanently; check whether we are still logged in.
     if (es.readyState === EventSource.CLOSED) {
+      L.es = null;
       fetch("api/snapshot", { credentials: "same-origin" }).then((r) => {
         if (r.status === 401) location.href = "login";
         else setTimeout(connectLive, 3000);
       }).catch(() => setTimeout(connectLive, 5000));
     }
   };
+}
+
+async function pollSnapshot() {
+  try {
+    const res = await fetch("api/snapshot", { credentials: "same-origin", cache: "no-store" });
+    if (res.status === 401) { location.href = "login"; return; }
+    if (res.ok) renderLive(await res.json(), "poll");
+  } catch (_) { /* indicator shows the age */ }
+}
+
+function liveWatchdog() {
+  const L = state.live, now = Date.now();
+  const interval = (state.snapshot ? state.snapshot.interval : 5) * 1000;
+  // The server sends the latest snapshot right after connecting, so a stream
+  // that never delivered anything is stuck after a few seconds already.
+  const limit = L.lastEvent ? Math.max(20000, interval * 4) : 6000;
+  const quiet = now - Math.max(L.lastEvent, L.started);
+  if (L.es && quiet > limit) {
+    L.polling = true;
+    if (now - L.started > L.retryMs) {
+      L.retryMs = Math.min(L.retryMs * 2, 300000);
+      connectLive();
+    }
+  }
+  if (L.polling && now - L.pollAt >= interval) {
+    L.pollAt = now;
+    pollSnapshot();
+  }
+  updateLiveIndicator();
 }
 
 function setupTheme() {
@@ -814,6 +871,9 @@ document.addEventListener("DOMContentLoaded", () => {
   setupHistory();
   loadDaily();
   connectLive();
-  setInterval(updateLiveIndicator, 2000);
+  setInterval(liveWatchdog, 2000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && Date.now() - state.live.lastEvent > 20000) connectLive();
+  });
   setInterval(loadDaily, 600000);
 });
