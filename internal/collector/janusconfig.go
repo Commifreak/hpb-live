@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/commifreak/hpb-live/internal/janus"
@@ -17,25 +19,50 @@ import (
 
 // Janus config states shown in the dashboard.
 const (
-	CfgActive         = "active"          // Admin API reachable
-	CfgRestartPending = "restart_pending" // file enables the API, running Janus does not use it yet
+	CfgActive         = "active"          // Admin API reachable / TURN in use
+	CfgRestartPending = "restart_pending" // file changed, running Janus does not use it yet
 	CfgNotPatched     = "not_patched"     // stock config, patching disabled
 	CfgError          = "error"           // file could not be read or written
 	CfgUnknown        = "unknown"         // Janus process / file not visible
+	CfgExternal       = "external"        // configured by someone else, left alone
 )
 
-// JanusConfigStatus describes the Admin API configuration of the HPB's Janus.
+// JanusConfigStatus describes the configuration hpb-live checks (and, if
+// enabled, changes) inside the HPB container.
 type JanusConfigStatus struct {
+	// Admin API (janus.transport.websockets.jcfg)
 	State     string     `json:"state"`
 	Message   string     `json:"message,omitempty"`
 	PatchedAt *time.Time `json:"patched_at,omitempty"`
+
+	// TURN for Janus' own relay candidates (janus.jcfg), if JANUS_TURN is set
+	TURN *TURNStatus `json:"turn,omitempty"`
+
+	RestartPending bool       `json:"restart_pending"`
+	AutoRestart    bool       `json:"auto_restart"`
+	RestartedAt    *time.Time `json:"restarted_at,omitempty"`
 }
 
-const restartHint = "Restart the HPB container and then hpb-live (e.g. docker restart nextcloud-hpb hpb-live); running calls are interrupted."
+// TURNStatus describes the TURN settings in Janus' core configuration.
+type TURNStatus struct {
+	State   string     `json:"state"`
+	Message string     `json:"message,omitempty"`
+	Server  string     `json:"server,omitempty"`
+	Port    int        `json:"port,omitempty"`
+	Type    string     `json:"type,omitempty"`
+	Expires *time.Time `json:"expires,omitempty"`
+}
 
-// runJanusConfig checks (and, if enabled, patches) the Janus websockets
-// transport config inside the HPB container through /proc/<pid>/root.
-// Janus is never restarted by hpb-live.
+const (
+	restartHint      = "Restart the HPB container and then hpb-live (e.g. docker restart nextcloud-hpb hpb-live); running calls are interrupted."
+	autoRestartHint  = "hpb-live restarts Janus (not the container) as soon as no call is active."
+	turnLabel        = "hpb-live-janus"
+	restartMinPeriod = 10 * time.Minute
+)
+
+// runJanusConfig checks the Janus configuration inside the HPB container
+// through /proc/<pid>/root and patches it where enabled. Janus is restarted
+// only if JANUS_AUTO_RESTART is set, and then only while no call is active.
 func (c *Collector) runJanusConfig(ctx context.Context) {
 	// Give the first Admin API poll a moment so a working setup is reported
 	// as active right away.
@@ -54,17 +81,15 @@ func (c *Collector) runJanusConfig(ctx context.Context) {
 		c.janusMu.Unlock()
 
 		st := c.checkJanusConfig(adminOK, adminErr)
-		if st.State != last.State || st.Message != last.Message {
-			switch st.State {
-			case CfgError:
-				logx.Warnf("janus config: %s", st.Message)
-			case CfgActive:
-				logx.Debugf("janus config: %s", st.State)
-			default:
-				logx.Infof("janus config: %s: %s", st.State, st.Message)
+		logStatusChange("janus config", last.State, last.Message, st.State, st.Message)
+		if st.TURN != nil {
+			var ls, lm string
+			if last.TURN != nil {
+				ls, lm = last.TURN.State, last.TURN.Message
 			}
-			last = st
+			logStatusChange("janus turn", ls, lm, st.TURN.State, st.TURN.Message)
 		}
+		last = st
 		c.janusMu.Lock()
 		c.janusConfig = st
 		c.janusMu.Unlock()
@@ -77,61 +102,261 @@ func (c *Collector) runJanusConfig(ctx context.Context) {
 	}
 }
 
-func (c *Collector) checkJanusConfig(adminOK bool, adminErr string) JanusConfigStatus {
-	if adminOK {
-		return JanusConfigStatus{State: CfgActive, PatchedAt: c.patchedAt}
+func logStatusChange(what, oldState, oldMsg, state, msg string) {
+	if state == oldState && msg == oldMsg {
+		return
 	}
+	switch state {
+	case CfgError:
+		logx.Warnf("%s: %s", what, msg)
+	case CfgActive:
+		logx.Debugf("%s: %s %s", what, state, msg)
+	default:
+		logx.Infof("%s: %s: %s", what, state, msg)
+	}
+}
+
+func (c *Collector) checkJanusConfig(adminOK bool, adminErr string) JanusConfigStatus {
+	st := JanusConfigStatus{AutoRestart: c.cfg.JanusAutoRestart, RestartedAt: c.restartedAt}
 	proc, err := c.findJanus()
 	if err != nil {
-		return JanusConfigStatus{State: CfgUnknown, Message: err.Error()}
+		st.State, st.Message = CfgUnknown, err.Error()
+		if adminOK {
+			st.State, st.Message = CfgActive, ""
+		}
+		if c.cfg.JanusTURN {
+			st.TURN = &TURNStatus{State: CfgUnknown, Message: err.Error()}
+		}
+		return st
 	}
-	path := c.fs.ProcPath(strconv.Itoa(proc.PID), "root") + janus.ConfigFile
+	root := c.fs.ProcPath(strconv.Itoa(proc.PID), "root")
+	started, startedOK := c.processStart(proc)
+	newer := func(path string) bool {
+		fi, err := os.Stat(path)
+		return err == nil && startedOK && fi.ModTime().After(started.Add(time.Second))
+	}
+
+	c.checkAdmin(&st, adminOK, adminErr, root, newer)
+	if c.cfg.JanusTURN {
+		st.TURN = c.checkTURN(proc, root, newer)
+	}
+	st.RestartPending = st.State == CfgRestartPending || (st.TURN != nil && st.TURN.State == CfgRestartPending)
+	if st.RestartPending && c.cfg.JanusAutoRestart {
+		c.maybeRestart(proc)
+		st.RestartedAt = c.restartedAt
+	}
+	return st
+}
+
+// checkAdmin handles the Admin API in janus.transport.websockets.jcfg.
+func (c *Collector) checkAdmin(st *JanusConfigStatus, adminOK bool, adminErr, root string, newer func(string) bool) {
+	pendingHint := restartHint
+	if c.cfg.JanusAutoRestart {
+		pendingHint = autoRestartHint
+	}
+	if adminOK {
+		st.State, st.PatchedAt = CfgActive, c.patchedAt
+		return
+	}
+	path := root + janus.ConfigFile
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return JanusConfigStatus{State: CfgError, Message: describeFSErr("read", err)}
+		st.State, st.Message = CfgError, describeFSErr("read", janus.ConfigFile, err)
+		return
 	}
 	text := string(b)
 
 	switch janus.InspectConfig(text) {
 	case janus.ConfigAdminOther:
-		return JanusConfigStatus{State: CfgError, Message: "Janus Admin API is enabled with a non-localhost binding; hpb-live does not change it. Set admin_ws_ip = \"127.0.0.1\" or point JANUS_ADMIN_URL to it."}
+		st.State, st.Message = CfgError, "Janus Admin API is enabled with a non-localhost binding; hpb-live does not change it. Set admin_ws_ip = \"127.0.0.1\" or point JANUS_ADMIN_URL to it."
 
 	case janus.ConfigAdminDisabled:
 		if !c.cfg.JanusPatchConfig {
-			return JanusConfigStatus{State: CfgNotPatched, Message: "The Janus Admin API is disabled in the HPB container, so per-connection details are missing. Set JANUS_PATCH_CONFIG=true to let hpb-live enable it (localhost only), or mount the config from deploy/."}
+			st.State, st.Message = CfgNotPatched, "The Janus Admin API is disabled in the HPB container, so per-connection details are missing. Set JANUS_PATCH_CONFIG=true to let hpb-live enable it (localhost only), or mount the config from deploy/."
+			return
 		}
 		patched, err := janus.PatchConfig(text)
 		if err != nil {
-			return JanusConfigStatus{State: CfgError, Message: "cannot patch Janus config: " + err.Error()}
+			st.State, st.Message = CfgError, "cannot patch Janus config: "+err.Error()
+			return
 		}
-		if err := writeInPlace(path, patched); err != nil {
-			return JanusConfigStatus{State: CfgError, Message: describeFSErr("write", err)}
-		}
-		if again, err := os.ReadFile(path); err != nil || janus.InspectConfig(string(again)) != janus.ConfigAdminLocal {
-			return JanusConfigStatus{State: CfgError, Message: "Janus config was written but verification failed"}
+		if err := writeVerified(path, patched, func(s string) bool { return janus.InspectConfig(s) == janus.ConfigAdminLocal }); err != nil {
+			st.State, st.Message = CfgError, describeFSErr("write", janus.ConfigFile, err)
+			return
 		}
 		now := time.Now().UTC()
 		c.patchedAt = &now
-		logx.Infof("janus config: patched %s (Admin API on 127.0.0.1); restart of the HPB container pending", janus.ConfigFile)
-		return JanusConfigStatus{State: CfgRestartPending, PatchedAt: c.patchedAt,
-			Message: "Janus config patched to enable the Admin API (localhost only); restart pending. " + restartHint}
+		logx.Infof("janus config: patched %s (Admin API on 127.0.0.1)", janus.ConfigFile)
+		st.State, st.PatchedAt = CfgRestartPending, c.patchedAt
+		st.Message = "Janus config patched to enable the Admin API (localhost only); restart pending. " + pendingHint
 
 	default: // ConfigAdminLocal
-		st := JanusConfigStatus{State: CfgRestartPending, PatchedAt: c.patchedAt}
-		if fi, err := os.Stat(path); err == nil {
-			if t := fi.ModTime().UTC(); st.PatchedAt == nil {
-				st.PatchedAt = &t
-			}
-			if started, ok := c.processStart(proc); ok && started.After(fi.ModTime()) {
-				// Janus was started with the patched file, yet the API does not answer.
-				st.State = CfgError
-				st.Message = "Janus config enables the Admin API, but it is not reachable: " + adminErr
-				return st
+		st.PatchedAt = c.patchedAt
+		if fi, err := os.Stat(path); err == nil && st.PatchedAt == nil {
+			t := fi.ModTime().UTC()
+			st.PatchedAt = &t
+		}
+		if newer(path) {
+			st.State = CfgRestartPending
+			st.Message = "Janus config enables the Admin API, but Janus has not been restarted yet. " + pendingHint
+			return
+		}
+		st.State, st.Message = CfgError, "Janus config enables the Admin API, but it is not reachable: "+adminErr
+	}
+}
+
+// desiredTURN combines hpb-live's settings with the HPB container's own
+// environment (TURN_DOMAIN, TALK_PORT, TURN_SECRET), as AIO did itself
+// before v15.2.0.
+func (c *Collector) desiredTURN(proc procfs.Process) (janus.TURNSettings, string, error) {
+	t := janus.TURNSettings{Server: c.cfg.JanusTURNServer, Port: c.cfg.JanusTURNPort, Type: c.cfg.JanusTURNType}
+	secret := c.cfg.JanusTURNSecret
+	if t.Server == "" || t.Port == 0 || secret == "" {
+		env, err := c.fs.Environ(proc.PID, "TURN_DOMAIN", "NC_DOMAIN", "TALK_PORT", "TURN_SECRET")
+		if err != nil {
+			return t, "", fmt.Errorf("cannot read the HPB container's environment (%v); set JANUS_TURN_SERVER, JANUS_TURN_PORT and JANUS_TURN_SECRET", errReason(err))
+		}
+		if t.Server == "" {
+			t.Server = env["TURN_DOMAIN"]
+			if t.Server == "" {
+				t.Server = env["NC_DOMAIN"]
 			}
 		}
-		st.Message = "Janus config enables the Admin API, but Janus has not been restarted yet. " + restartHint
-		return st
+		if t.Port == 0 {
+			t.Port, _ = strconv.Atoi(env["TALK_PORT"])
+		}
+		if secret == "" {
+			secret = env["TURN_SECRET"]
+		}
 	}
+	if t.Port == 0 {
+		t.Port = 3478
+	}
+	switch {
+	case t.Server == "":
+		return t, "", errors.New("no TURN server: set JANUS_TURN_SERVER (or TURN_DOMAIN in the HPB container)")
+	case secret == "":
+		return t, "", errors.New("no TURN secret: set JANUS_TURN_SECRET (or TURN_SECRET in the HPB container)")
+	}
+	return t, secret, t.Validate()
+}
+
+// checkTURN handles the TURN settings in janus.jcfg.
+func (c *Collector) checkTURN(proc procfs.Process, root string, newer func(string) bool) *TURNStatus {
+	ts := &TURNStatus{}
+	fail := func(state, msg string) *TURNStatus { ts.State, ts.Message = state, msg; return ts }
+
+	want, secret, err := c.desiredTURN(proc)
+	ts.Server, ts.Port, ts.Type = want.Server, want.Port, want.Type
+	if err != nil {
+		return fail(CfgError, "Janus TURN: "+err.Error())
+	}
+	cfgFile := coreConfigPath(proc.Cmdline)
+	path := root + cfgFile
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return fail(CfgError, describeFSErr("read", cfgFile, err))
+	}
+	text := string(b)
+	cur := janus.InspectTURN(text)
+	switch {
+	case cur.REST:
+		return fail(CfgExternal, "janus.jcfg uses a TURN REST API; hpb-live leaves it alone.")
+	case cur.Configured && !cur.Managed:
+		ts.Server, ts.Port, ts.Type = cur.Settings.Server, cur.Settings.Port, cur.Settings.Type
+		return fail(CfgExternal, "janus.jcfg already configures a TURN server; hpb-live leaves it alone.")
+	}
+
+	now := time.Now()
+	ttl := c.cfg.JanusTURNTTL
+	renewBefore := ttl / 3
+	if renewBefore > 14*24*time.Hour {
+		renewBefore = 14 * 24 * time.Hour
+	}
+	exp, expOK := janus.TURNExpiry(cur.Settings.User)
+	s := cur.Settings
+	need := !cur.Managed || s.Server != want.Server || s.Port != want.Port || s.Type != want.Type ||
+		!janus.TURNCredentialsMatch(secret, s.User, s.Pwd) || !expOK || exp.Sub(now) < renewBefore
+	if need {
+		want.User, want.Pwd = janus.TURNCredentials(secret, turnLabel, now.Add(ttl))
+		patched, err := janus.PatchTURN(text, want)
+		if err != nil {
+			return fail(CfgError, "cannot set TURN in janus.jcfg: "+err.Error())
+		}
+		if err := writeVerified(path, patched, func(s string) bool { return janus.InspectTURN(s).Settings == want }); err != nil {
+			return fail(CfgError, describeFSErr("write", cfgFile, err))
+		}
+		exp, expOK = janus.TURNExpiry(want.User)
+		logx.Infof("janus turn: wrote %s:%d (%s) to %s, credentials valid until %s",
+			want.Server, want.Port, want.Type, cfgFile, exp.UTC().Format(time.RFC3339))
+	}
+	if expOK {
+		e := exp.UTC()
+		ts.Expires = &e
+	}
+	target := fmt.Sprintf("%s:%d (%s)", want.Server, want.Port, want.Type)
+	if newer(path) {
+		hint := restartHint
+		if c.cfg.JanusAutoRestart {
+			hint = autoRestartHint
+		}
+		ts.State = CfgRestartPending
+		ts.Message = "TURN server " + target + " written to janus.jcfg; Janus uses it only after a restart. " + hint
+		return ts
+	}
+	ts.State = CfgActive
+	ts.Message = "Janus gets relay candidates from " + target
+	return ts
+}
+
+// idle reports whether no call is active, judged by the latest snapshot.
+func (c *Collector) idle() bool {
+	s := c.Latest()
+	if s == nil || !s.Signaling.OK || s.Signaling.CallSessions > 0 {
+		return false
+	}
+	for _, v := range s.Signaling.Publishers {
+		if v > 0 {
+			return false
+		}
+	}
+	if s.Janus.OK && (s.Janus.Totals.Publishers > 0 || s.Janus.Totals.Subscribers > 0) {
+		return false
+	}
+	return true
+}
+
+// maybeRestart stops the Janus process; dinit in the AIO image starts it
+// again right away (restart = yes), and the signaling server reconnects.
+func (c *Collector) maybeRestart(proc procfs.Process) {
+	if c.restartedAt != nil && time.Since(*c.restartedAt) < restartMinPeriod {
+		return
+	}
+	if !c.idle() {
+		logx.Debugf("janus restart pending: waiting until no call is active")
+		return
+	}
+	if err := syscall.Kill(proc.PID, syscall.SIGTERM); err != nil {
+		logx.Warnf("janus restart: cannot signal pid %d: %v", proc.PID, err)
+		return
+	}
+	now := time.Now().UTC()
+	c.restartedAt = &now
+	logx.Infof("janus restart: sent SIGTERM to Janus (pid %d) to apply the new configuration; dinit restarts it", proc.PID)
+}
+
+// coreConfigPath returns the --config argument of the Janus command line.
+func coreConfigPath(cmdline string) string {
+	f := strings.Fields(cmdline)
+	for i, a := range f {
+		switch {
+		case strings.HasPrefix(a, "--config="):
+			return strings.TrimPrefix(a, "--config=")
+		case (a == "--config" || a == "-C") && i+1 < len(f):
+			return f[i+1]
+		}
+	}
+	return janus.DefaultCoreConfig
 }
 
 func (c *Collector) findJanus() (procfs.Process, error) {
@@ -157,9 +382,9 @@ func (c *Collector) processStart(p procfs.Process) (time.Time, bool) {
 	return boot.Add(time.Duration(p.StartTicks) * time.Second / procfs.ClockTicks), true
 }
 
-// writeInPlace rewrites the file without replacing its inode, so bind mounts,
-// ownership and permissions stay as they are.
-func writeInPlace(path, content string) error {
+// writeVerified rewrites the file without replacing its inode (so bind
+// mounts, ownership and permissions stay as they are) and reads it back.
+func writeVerified(path, content string, ok func(string) bool) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
 	if err != nil {
 		return err
@@ -168,25 +393,37 @@ func writeInPlace(path, content string) error {
 		f.Close()
 		return err
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		return err
+	}
+	again, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if !ok(string(again)) {
+		return errors.New("verification after writing failed")
+	}
+	return nil
 }
 
-func describeFSErr(op string, err error) string {
+func errReason(err error) string {
 	var pe *fs.PathError
-	reason := err.Error()
 	if errors.As(err, &pe) {
-		reason = pe.Err.Error()
+		return pe.Err.Error()
 	}
-	msg := fmt.Sprintf("cannot %s %s in the HPB container (%s)", op, filepath.Base(janus.ConfigFile), reason)
+	return err.Error()
+}
+
+func describeFSErr(op, file string, err error) string {
+	reason := errReason(err)
+	msg := fmt.Sprintf("cannot %s %s in the HPB container (%s)", op, filepath.Base(file), reason)
 	switch {
 	case errors.Is(err, fs.ErrPermission):
 		msg += ": run hpb-live with the same UID as Janus (user: \"1000:1000\")"
 	case errors.Is(err, fs.ErrNotExist):
 		msg += ": unexpected HPB image layout"
-	default:
-		if reason == "read-only file system" {
-			msg += ": the file is mounted read-only; edit the mounted file instead"
-		}
+	case reason == "read-only file system":
+		msg += ": the file is mounted read-only or the container is read-only; edit the mounted file instead"
 	}
 	return msg
 }

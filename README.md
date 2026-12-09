@@ -24,6 +24,8 @@ It runs as a small sidecar container next to the HPB and shows, updated every 5 
 - **Warnings** for an unreachable signaling server or Janus, file descriptor usage above
   80 %, connections with high packet loss, failed ICE, UDP receive buffer drops
 - Optional **Prometheus** endpoint (off by default) and a **redacted debug bundle**
+- Optional: enables the Janus Admin API and a **TURN server for Janus** in the HPB container
+  (needed since AIO v15.2.0 with an external TURN server and no published media ports)
 
 Single static Go binary, ~20 MB image, no external dependencies, no CDN.
 
@@ -82,10 +84,11 @@ hpb-live (as in the example below). On start, hpb-live edits
 same UID 1000). It changes exactly three settings, `admin_ws`, `admin_ws_ip` and
 `admin_ws_acl`, and adds a comment line at the top; everything else stays as it is.
 
-hpb-live **never restarts anything**. Janus reads the file only at start, so the dashboard
+By default hpb-live **restarts nothing**. Janus reads the file only at start, so the dashboard
 then shows *“Janus config patched … restart pending”*. Restart when it suits you (running
 calls are interrupted), first the HPB, then hpb-live, because hpb-live lives in the HPB's
-network namespace:
+network namespace (or let hpb-live restart only Janus while no call is active, see
+`JANUS_AUTO_RESTART` in step 4):
 
 ```bash
 docker restart nextcloud-hpb hpb-live
@@ -169,6 +172,61 @@ hpb-live works under a sub-path as well (all links are relative).
 Do not publish port 8090 to the internet without a proxy. Note that every container in the
 HPB's Docker network can reach port 8090, which is why the login is mandatory.
 
+### 4. Optional: let Janus relay through your TURN server
+
+Janus runs inside the HPB container with a container-internal address only. If no media
+ports of the HPB are published, clients and their TURN server cannot reach Janus directly;
+Janus must then get relay candidates from a TURN server itself, opening the connection from
+inside the container (outgoing traffic and its replies pass Docker's NAT).
+
+AIO v13.0.0 to v15.1.x configured this automatically from `TURN_DOMAIN`, `TALK_PORT` and
+`TURN_SECRET`. AIO v15.2.0 removed that again ([nextcloud/all-in-one#9088](https://github.com/nextcloud/all-in-one/pull/9088)),
+so a setup with an external TURN server (e.g. coturn) and no published HPB media ports
+connects signaling but no audio or video after the update.
+
+hpb-live can write these settings into the Janus core configuration (`/etc/janus/janus.jcfg`,
+the file given to Janus with `--config`):
+
+```yaml
+  hpb-live:
+    environment:
+      - JANUS_TURN=true
+      - JANUS_AUTO_RESTART=true   # recommended, see below
+      # Defaults come from the HPB container itself (TURN_DOMAIN, TALK_PORT, TURN_SECRET),
+      # as AIO did before v15.2.0. Override them if your TURN server differs:
+      # - JANUS_TURN_SERVER=turn.example.com
+      # - JANUS_TURN_PORT=443
+      # - JANUS_TURN_TYPE=udp     # udp, tcp or tls
+      # - JANUS_TURN_SECRET=...   # coturn static-auth-secret (use-auth-secret)
+```
+
+- hpb-live sets `turn_server`, `turn_port`, `turn_type`, `turn_user`, `turn_pwd` and
+  `ignore_unreachable_ice_server = true` in the `nat` block (each line marked `# hpb-live`);
+  the rest of the file stays as it is. A TURN server or TURN REST API configured by someone
+  else is left alone.
+- The credentials are time-limited TURN REST credentials derived from the shared secret
+  (`<expiry>:hpb-live-janus` / `base64(HMAC-SHA1(secret, user))`), valid for
+  `JANUS_TURN_TTL` (90 days). hpb-live renews them 14 days before they expire. The secret
+  itself is not written to the file.
+- Values for `TURN_DOMAIN`, `TALK_PORT` and `TURN_SECRET` are read from the Janus process
+  environment (`/proc/<pid>/environ`); no other variables are read.
+- `udp` is what AIO used. `tls` (TURN over TLS, e.g. port 443) works with Janus as well, but
+  relays media over TCP between Janus and the TURN server.
+
+Janus reads its configuration only at start. With **`JANUS_AUTO_RESTART=true`** hpb-live
+restarts Janus itself (not the container) once no call is active: it stops the Janus
+process, dinit in the AIO image starts it again within a second, and the signaling server
+reconnects. This matters for TURN: after an HPB image update the file is back to the image
+default, Janus starts without TURN, and calls have no media until Janus is restarted with
+the settings. With auto restart that happens a few seconds after the container starts.
+hpb-live never restarts Janus while a call is active and at most once in 10 minutes.
+Without auto restart the dashboard shows a warning until you restart
+(`docker restart nextcloud-hpb hpb-live`).
+
+To check a call: in Firefox `about:webrtc` (or `chrome://webrtc-internals`) the remote side
+should list a `relay` candidate of Janus, and the TURN server logs allocations for the user
+`<expiry>:hpb-live-janus`.
+
 ## Configuration
 
 All settings are environment variables.
@@ -184,7 +242,14 @@ All settings are environment variables.
 | `JANUS_ENABLED` | `true` | Use the Janus Admin API |
 | `JANUS_ADMIN_URL` | `ws://127.0.0.1:7188` | Janus Admin API WebSocket URL |
 | `JANUS_ADMIN_SECRET` | `janusoverlord` | Admin secret (Janus default from the image's `janus.jcfg`) |
-| `JANUS_PATCH_CONFIG` | `false` | Enable the Admin API in the HPB's Janus config if it is disabled (step 1, option A). Never restarts Janus |
+| `JANUS_PATCH_CONFIG` | `false` | Enable the Admin API in the HPB's Janus config if it is disabled (step 1, option A) |
+| `JANUS_AUTO_RESTART` | `false` | Restart Janus (not the container) after a config change, only while no call is active |
+| `JANUS_TURN` | `false` | Configure a TURN server for Janus' own relay candidates (step 4) |
+| `JANUS_TURN_SERVER` | HPB's `TURN_DOMAIN` | TURN host name or IPv4 address |
+| `JANUS_TURN_PORT` | HPB's `TALK_PORT`, else `3478` | TURN port |
+| `JANUS_TURN_TYPE` | `udp` | `udp`, `tcp` or `tls` |
+| `JANUS_TURN_SECRET` | HPB's `TURN_SECRET` | Shared secret of the TURN server (coturn `static-auth-secret`) |
+| `JANUS_TURN_TTL` | `90d` | Validity of the generated TURN credentials (renewed 14 days before expiry) |
 | `JANUS_POLL_INTERVAL` | `POLL_INTERVAL` | Poll interval of the Admin API (one request per connection) |
 | `JANUS_CONCURRENCY` | `16` | Parallel Admin API requests |
 | `SIGNALING_URL` | `http://127.0.0.1:8081` | Signaling server base URL |
@@ -235,6 +300,9 @@ plus `hpb_live_up{source=...}` and per-process `hpb_live_process_fds`,
 | “cannot read/write janus.transport.websockets.jcfg … permission denied” | hpb-live does not run as UID 1000 (`user: "1000:1000"`) |
 | “… read-only file system” | The file is mounted (option B); edit the mounted file, or remove the mount to use option A |
 | Signaling `connection refused` after an HPB restart | hpb-live still holds the old network namespace: restart hpb-live too |
+| “TURN server … written to janus.jcfg; Janus uses it only after a restart” | Expected after enabling `JANUS_TURN` or after an HPB update: restart, or set `JANUS_AUTO_RESTART=true` |
+| “janus.jcfg already configures a TURN server” | The TURN settings come from elsewhere (e.g. a mounted janus.jcfg); hpb-live does not change them |
+| Janus has a TURN server, but calls still have no media | Check that the TURN server accepts the secret (TURN server log: `401`/`403` for user `…:hpb-live-janus`), that `JANUS_TURN_TYPE` matches a listener of the TURN server, and that the TURN server's relay ports are reachable from the clients |
 | `janus error 403: Unauthorized request` | `JANUS_ADMIN_SECRET` does not match `admin_secret` in the image's `janus.jcfg` |
 | “HPB processes not visible” | `pid: "service:hpb"` missing |
 | “Cannot read file descriptors” | hpb-live does not run as UID 1000 (`user: "1000:1000"`) |

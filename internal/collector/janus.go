@@ -362,6 +362,10 @@ func (p *janusPoller) poll(ctx context.Context) JanusSnapshot {
 
 const badLossPct = 5.0
 
+// minLossPackets is the minimum number of packets (received + lost) in a
+// measurement window for a loss percentage.
+const minLossPackets = 50
+
 func contains(list []string, s string) bool {
 	for _, v := range list {
 		if v == s {
@@ -476,7 +480,9 @@ func (p *janusPoller) mediaStats(h *janus.HandleInfo, inbound bool, next map[cou
 			}
 			outBps += mi.Bps
 		}
-		if lossDen > 0 {
+		// A handful of packets (new connection, paused or audio-only stream)
+		// gives meaningless percentages, e.g. 100 % for 2 lost of 2.
+		if lossDen >= minLossPackets {
 			v := lossNum / lossDen * 100
 			mi.LossPct = &v
 		}

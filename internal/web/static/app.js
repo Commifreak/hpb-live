@@ -469,12 +469,20 @@ function renderStreams(s) {
   }
   box.appendChild(table(headers, rows, j.ok ? "No published streams" : "Janus Admin API not reachable"));
   const cfg = j.config;
+  const cfgLine = (badgeCls, badgeText, text) => box.appendChild(el("p", { class: "small" }, [
+    el("span", { class: "badge " + badgeCls, text: badgeText }), " ", el("span", { class: "muted", text: text }),
+  ]));
   if (cfg && cfg.state !== "active") {
     const label = { restart_pending: ["warn", "Restart pending"], not_patched: ["warn", "Admin API disabled"], error: ["crit", "Config error"], unknown: ["", "Config unknown"] }[cfg.state] || ["", cfg.state];
-    box.appendChild(el("p", { class: "small" }, [
-      el("span", { class: "badge " + label[0], text: label[1] }), " ",
-      el("span", { class: "muted", text: (cfg.message || "") + (cfg.patched_at ? " (patched " + new Date(cfg.patched_at).toLocaleString() + ")" : "") }),
-    ]));
+    cfgLine(label[0], label[1], (cfg.message || "") + (cfg.patched_at ? " (patched " + new Date(cfg.patched_at).toLocaleString() + ")" : ""));
+  }
+  if (cfg && cfg.turn) {
+    const t = cfg.turn;
+    const label = { active: ["good", "TURN"], restart_pending: ["warn", "TURN: restart pending"], external: ["", "TURN"], error: ["crit", "TURN error"], unknown: ["", "TURN unknown"] }[t.state] || ["", "TURN"];
+    cfgLine(label[0], label[1], (t.message || "") + (t.expires ? " · credentials valid until " + new Date(t.expires).toLocaleDateString() : ""));
+  }
+  if (cfg && cfg.restarted_at) {
+    cfgLine("", "Janus restarted", "by hpb-live at " + new Date(cfg.restarted_at).toLocaleString() + " to apply the configuration");
   }
   if (j.ok) {
     box.appendChild(el("p", { class: "muted small", text:

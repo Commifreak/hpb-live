@@ -24,6 +24,15 @@ type Config struct {
 	JanusAdminSecret string
 	JanusConcurrency int
 	JanusPatchConfig bool
+	JanusAutoRestart bool
+
+	// TURN for Janus' own relay candidates (written to janus.jcfg)
+	JanusTURN       bool
+	JanusTURNServer string
+	JanusTURNPort   int
+	JanusTURNType   string
+	JanusTURNSecret string
+	JanusTURNTTL    time.Duration
 
 	PollInterval      time.Duration
 	JanusPollInterval time.Duration
@@ -60,6 +69,13 @@ func Load() (*Config, error) {
 		JanusAdminSecret: env("JANUS_ADMIN_SECRET", "janusoverlord"),
 		JanusConcurrency: envInt("JANUS_CONCURRENCY", 16),
 		JanusPatchConfig: envBool("JANUS_PATCH_CONFIG", false),
+		JanusAutoRestart: envBool("JANUS_AUTO_RESTART", false),
+		JanusTURN:        envBool("JANUS_TURN", false),
+		JanusTURNServer:  os.Getenv("JANUS_TURN_SERVER"),
+		JanusTURNPort:    envInt("JANUS_TURN_PORT", 0),
+		JanusTURNType:    strings.ToLower(env("JANUS_TURN_TYPE", "udp")),
+		JanusTURNSecret:  os.Getenv("JANUS_TURN_SECRET"),
+		JanusTURNTTL:     envDuration("JANUS_TURN_TTL", 90*24*time.Hour),
 		PollInterval:     envDuration("POLL_INTERVAL", 5*time.Second),
 		HTTPTimeout:      envDuration("HTTP_TIMEOUT", 4*time.Second),
 		DataDir:          env("DATA_DIR", "/data"),
@@ -76,6 +92,14 @@ func Load() (*Config, error) {
 	}
 	c.JanusPollInterval = envDuration("JANUS_POLL_INTERVAL", c.PollInterval)
 
+	switch c.JanusTURNType {
+	case "udp", "tcp", "tls":
+	default:
+		return nil, fmt.Errorf("JANUS_TURN_TYPE must be udp, tcp or tls")
+	}
+	if c.JanusTURNTTL < 24*time.Hour {
+		return nil, fmt.Errorf("JANUS_TURN_TTL must be at least 24h")
+	}
 	if !c.AuthDisabled && c.AuthPassword == "" {
 		return nil, fmt.Errorf("AUTH_PASSWORD must be set (or set AUTH_DISABLED=true to run without login)")
 	}
@@ -110,6 +134,13 @@ func (c *Config) Summary() map[string]any {
 		"janus_admin_secret":  mask(c.JanusAdminSecret),
 		"janus_concurrency":   c.JanusConcurrency,
 		"janus_patch_config":  c.JanusPatchConfig,
+		"janus_auto_restart":  c.JanusAutoRestart,
+		"janus_turn":          c.JanusTURN,
+		"janus_turn_server":   mask(c.JanusTURNServer),
+		"janus_turn_port":     c.JanusTURNPort,
+		"janus_turn_type":     c.JanusTURNType,
+		"janus_turn_secret":   mask(c.JanusTURNSecret),
+		"janus_turn_ttl":      c.JanusTURNTTL.String(),
 		"poll_interval":       c.PollInterval.String(),
 		"janus_poll_interval": c.JanusPollInterval.String(),
 		"http_timeout":        c.HTTPTimeout.String(),

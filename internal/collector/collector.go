@@ -42,6 +42,7 @@ type Collector struct {
 	janusBusy   bool
 	janusConfig JanusConfigStatus
 	patchedAt   *time.Time // only used by runJanusConfig
+	restartedAt *time.Time // only used by runJanusConfig
 }
 
 // New creates a collector. salt is used to hash room tokens and session ids.
@@ -348,6 +349,14 @@ func (c *Collector) alerts(s *Snapshot) []Alert {
 		}
 		for _, w := range s.Signaling.Warnings {
 			add("warn", "signaling", "%s", w)
+		}
+	}
+	if cfg := s.Janus.Config; cfg != nil && cfg.TURN != nil && cfg.TURN.State != CfgActive && cfg.TURN.Message != "" {
+		switch cfg.TURN.State {
+		case CfgExternal:
+			add("info", "janus", "%s", cfg.TURN.Message)
+		default: // restart pending, error, unknown: media relaying may not work
+			add("warn", "janus", "%s", cfg.TURN.Message)
 		}
 	}
 	if cfg := s.Janus.Config; cfg != nil && cfg.State != CfgActive && cfg.Message != "" {

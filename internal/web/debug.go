@@ -28,6 +28,12 @@ func (s *Server) handleDebug(w http.ResponseWriter, r *http.Request) {
 	if h, err := os.Hostname(); err == nil {
 		extra = append(extra, h)
 	}
+	if s.cfg.JanusTURNServer != "" {
+		extra = append(extra, s.cfg.JanusTURNServer)
+	}
+	if snap := s.col.Latest(); snap != nil && snap.Janus.Config != nil && snap.Janus.Config.TURN != nil && snap.Janus.Config.TURN.Server != "" {
+		extra = append(extra, snap.Janus.Config.TURN.Server)
+	}
 	rd := redact.New(extra...)
 
 	d := s.col.Debug()

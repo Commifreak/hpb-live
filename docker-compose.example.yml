@@ -41,6 +41,13 @@ services:
       # Enable the Janus Admin API (localhost only) in the HPB container's config.
       # hpb-live never restarts the HPB; the dashboard shows when a restart is pending.
       - JANUS_PATCH_CONFIG=true
+      # Let Janus get relay candidates from your TURN server (needed with an external
+      # TURN server and no published HPB media ports, see README step 4). Server, port
+      # and secret default to TURN_DOMAIN, TALK_PORT and TURN_SECRET of the HPB.
+      # - JANUS_TURN=true
+      # - JANUS_TURN_TYPE=udp      # udp, tcp or tls
+      # Restart Janus (not the container) after config changes while no call is active.
+      # - JANUS_AUTO_RESTART=true
       # - METRICS_ENABLED=true   # Prometheus endpoint at /metrics (off by default)
       # - DEBUG=true             # verbose log output
     volumes:

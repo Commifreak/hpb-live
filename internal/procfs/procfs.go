@@ -366,3 +366,25 @@ func (f *FS) Uptime() (float64, error) {
 	}
 	return strconv.ParseFloat(fs[0], 64)
 }
+
+// Environ returns the selected variables from a process's initial environment.
+// Only the requested keys are returned, so unrelated secrets never leave this
+// function.
+func (f *FS) Environ(pid int, keys ...string) (map[string]string, error) {
+	b, err := os.ReadFile(f.path(strconv.Itoa(pid), "environ"))
+	if err != nil {
+		return nil, err
+	}
+	want := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		want[k] = true
+	}
+	out := map[string]string{}
+	for _, kv := range strings.Split(string(b), "\x00") {
+		k, v, ok := strings.Cut(kv, "=")
+		if ok && want[k] {
+			out[k] = v
+		}
+	}
+	return out, nil
+}
