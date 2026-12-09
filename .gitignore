@@ -1,0 +1,7 @@
+/hpb-live
+/data/
+*.db
+*.db-wal
+*.db-shm
+debug*.json
+.env

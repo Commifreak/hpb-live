@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>HPB Live – Sign in</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/app.css">
+<script src="assets/theme.js"></script>
+</head>
+<body>
+<div class="login-wrap">
+  <form class="login" method="post" action="login" autocomplete="on">
+    <h1>HPB Live</h1>
+    <p>Nextcloud Talk High Performance Backend</p>
+    <label for="username">Username</label>
+    <input id="username" name="username" autocomplete="username" required autofocus>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button type="submit">Sign in</button>
+    {{if .Error}}<div class="error" role="alert">{{.Error}}</div>{{end}}
+  </form>
+</div>
+</body>
+</html>

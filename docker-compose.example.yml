@@ -1,0 +1,49 @@
+# Example: Nextcloud AIO Talk (HPB) with hpb-live as a sidecar.
+# Copy deploy/janus.transport.websockets.jcfg next to this file.
+services:
+  hpb:
+    image: ghcr.io/nextcloud-releases/aio-talk:latest
+    container_name: nextcloud-hpb
+    restart: unless-stopped
+    environment:
+      - NC_DOMAIN=cloud.example.com
+      - TURN_DOMAIN=turn.example.com
+      - TALK_PORT=3478
+      - TURN_SECRET=change-me
+      - SIGNALING_SECRET=change-me
+      - INTERNAL_SECRET=change-me
+    volumes:
+      # Enables the Janus Admin API on 127.0.0.1:7188 inside this container only.
+      - ./janus.transport.websockets.jcfg:/etc/janus/janus.transport.websockets.jcfg:ro
+    networks:
+      - proxy
+    ulimits:
+      nofile: 65535
+
+  hpb-live:
+    image: ghcr.io/commifreak/hpb-live:latest
+    container_name: hpb-live
+    restart: unless-stopped
+    # Share network and PID namespace with the HPB container: the signaling
+    # stats endpoints and the Janus Admin API only answer on localhost, and
+    # /proc then shows the HPB processes (CPU, memory, file descriptors).
+    network_mode: "service:hpb"
+    pid: "service:hpb"
+    user: "1000:1000"
+    depends_on:
+      - hpb
+    environment:
+      - AUTH_USERNAME=admin
+      - AUTH_PASSWORD=change-me-too
+      - TZ=Europe/Berlin
+      # - METRICS_ENABLED=true   # Prometheus endpoint at /metrics (off by default)
+      # - DEBUG=true             # verbose log output
+    volumes:
+      - hpb-live-data:/data
+
+volumes:
+  hpb-live-data:
+
+networks:
+  proxy:
+    external: true

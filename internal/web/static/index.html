@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>HPB Live</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/app.css">
+<script src="assets/theme.js"></script>
+<script src="assets/app.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">HPB Live<small id="hpb-version"></small></div>
+  <div class="live"><span class="dot" id="live-dot"></span><span id="live-text">connecting…</span></div>
+  <div class="spacer"></div>
+  <a class="btn" href="api/debug" id="debug-link" title="Download a redacted debug bundle (safe to share)">Debug bundle</a>
+  <button class="btn" type="button" id="theme-toggle" title="Switch theme">Theme</button>
+  <form class="inline-form" method="post" action="logout"><button class="btn" type="submit">Sign out</button></form>
+</header>
+
+<main>
+  <div class="alerts" id="alerts" aria-live="polite"></div>
+
+  <section class="section" aria-labelledby="h-now">
+    <h2 id="h-now" class="visually-hidden">Now</h2>
+    <div class="tiles" id="tiles"></div>
+  </section>
+
+  <section class="section" aria-labelledby="h-history">
+    <div class="section-head">
+      <h2 id="h-history">History</h2>
+      <div class="filters" id="range-filters" role="group" aria-label="Time range"></div>
+      <span class="muted small" id="history-note"></span>
+    </div>
+    <div class="grid" id="charts"></div>
+  </section>
+
+  <section class="section" aria-labelledby="h-rooms">
+    <div class="section-head"><h2 id="h-rooms">Conversations</h2><span class="muted small">Room ids are salted hashes of the Talk tokens</span></div>
+    <div class="card"><div class="table-wrap" id="rooms"></div></div>
+  </section>
+
+  <section class="section" aria-labelledby="h-streams">
+    <div class="section-head"><h2 id="h-streams">Media streams</h2><span class="muted small">Per published stream (camera/microphone or screen) with its receivers</span></div>
+    <div class="card"><div class="table-wrap" id="streams"></div></div>
+  </section>
+
+  <section class="section" aria-labelledby="h-clients">
+    <div class="section-head"><h2 id="h-clients">Clients</h2><span class="muted small">Media connections grouped by client address (≈ one device)</span></div>
+    <div class="card"><div class="table-wrap" id="clients"></div></div>
+  </section>
+
+  <section class="section" aria-labelledby="h-system">
+    <div class="section-head"><h2 id="h-system">Processes &amp; file descriptors</h2></div>
+    <div class="card"><div class="table-wrap" id="processes"></div></div>
+  </section>
+
+  <section class="section">
+    <div class="grid" id="details"></div>
+  </section>
+
+  <section class="section" aria-labelledby="h-daily">
+    <div class="section-head"><h2 id="h-daily">Daily peaks</h2><span class="muted small">Maximum values per day</span></div>
+    <div class="card"><div class="table-wrap" id="daily"></div></div>
+  </section>
+</main>
+<footer id="footer">hpb-live</footer>
+</body>
+</html>
