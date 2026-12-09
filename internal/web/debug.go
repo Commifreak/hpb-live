@@ -39,7 +39,7 @@ func (s *Server) handleDebug(w http.ResponseWriter, r *http.Request) {
 
 	d := s.col.Debug()
 	bundle := map[string]any{
-		"generated_at": time.Now().UTC().Format(time.RFC3339),
+		"generated_at": time.Now().Format(time.RFC3339), // local time (TZ) with offset
 		"note":         "Redacted debug bundle of hpb-live. IPs, host names, room tokens, session ids, SDPs, fingerprints and secrets are replaced by placeholders.",
 		"hpb_live": map[string]any{
 			"version":    s.version,
@@ -95,7 +95,7 @@ func (s *Server) handleDebug(w http.ResponseWriter, r *http.Request) {
 	}
 	bundle["recent_logs"] = logs
 
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="hpb-live-debug-%s.json"`, time.Now().UTC().Format("20060102-150405")))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="hpb-live-debug-%s.json"`, time.Now().Format("20060102-150405"))) // local time (TZ), as in the dashboard
 	writeJSON(w, bundle)
 }
 
