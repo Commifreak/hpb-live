@@ -310,8 +310,12 @@ uses its own credentials (`<expiry>:hpb-live-test`, valid for one hour) and rele
 allocations right away.
 
 The relay round trip sends from this host to the relay address. If the TURN server and the
-HPB are behind the same NAT router, it needs hairpin NAT and can fail although external
-clients work; the dashboard says so. Failed checks show up as warnings (for the transport
+HPB are in the same network behind a NAT router, the announced relay address is public
+(coturn `external-ip=<public>/<private>`) and only reachable from inside with hairpin NAT.
+The check then retries on the TURN server's own address with the same relay port; if that
+works it passes and says so: external clients use the public address, clients in the same
+network reach Janus through the TURN server's own address (unless the TURN server denies
+private peers, e.g. coturn `denied-peer-ip`). Failed checks show up as warnings (for the transport
 Janus uses) or notes, an untrusted or soon expiring certificate as a warning.
 
 ## Configuration
