@@ -202,7 +202,7 @@ the file given to Janus with `--config`):
       # as AIO did before v15.2.0. Override them if your TURN server differs:
       # - JANUS_TURN_SERVER=turn.example.com
       # - JANUS_TURN_PORT=443
-      # - JANUS_TURN_TYPE=udp     # udp, tcp or tls
+      # - JANUS_TURN_TYPE=udp     # udp, tcp or tls (= TLS over TCP, turns:)
       # - JANUS_TURN_SECRET=...   # coturn static-auth-secret (use-auth-secret)
 ```
 
@@ -210,6 +210,11 @@ the file given to Janus with `--config`):
   `ignore_unreachable_ice_server = true` in the `nat` block (each line marked `# hpb-live`);
   the rest of the file stays as it is. A TURN server or TURN REST API configured by someone
   else is left alone.
+- `JANUS_TURN_TYPE` only selects how Janus talks to the TURN server: `udp` (plain UDP,
+  usually port 3478), `tcp` (plain TCP, same port) or `tls` (TLS over TCP, i.e. `turns:`,
+  usually port 5349 or 443; DTLS over UDP is not supported by Janus). It has to match a
+  listener of the TURN server on `JANUS_TURN_PORT`. Either way the relay address the TURN
+  server allocates for Janus is UDP; clients reach the TURN server with their own transport.
 - The credentials are time-limited TURN REST credentials derived from the shared secret
   (`<expiry>:hpb-live-janus` / `base64(HMAC-SHA1(secret, user))`), valid for
   `JANUS_TURN_TTL` (90 days). hpb-live renews them 14 days before they expire. The secret
@@ -280,7 +285,7 @@ All settings are environment variables.
 | `JANUS_TURN` | `false` | Configure a TURN server for Janus' own relay candidates (step 4) |
 | `JANUS_TURN_SERVER` | HPB's `TURN_DOMAIN` | TURN host name or IPv4 address |
 | `JANUS_TURN_PORT` | HPB's `TALK_PORT`, else `3478` | TURN port |
-| `JANUS_TURN_TYPE` | `udp` | `udp`, `tcp` or `tls` |
+| `JANUS_TURN_TYPE` | `udp` | Transport from Janus to the TURN server: `udp`, `tcp` or `tls` (TLS over TCP, `turns:`) |
 | `JANUS_TURN_SECRET` | HPB's `TURN_SECRET` | Shared secret of the TURN server (coturn `static-auth-secret`) |
 | `JANUS_TURN_TTL` | `90d` | Validity of the generated TURN credentials (renewed 14 days before expiry) |
 | `TURN_TEST_INTERVAL` | `15m` | Interval of the STUN/TURN server test (step 5); `0` = only on demand |

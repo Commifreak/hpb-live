@@ -62,7 +62,8 @@ services:
       # - JANUS_TURN=true
       # - JANUS_TURN_SERVER=turn.example.com
       # - JANUS_TURN_PORT=3478
-      # - JANUS_TURN_TYPE=udp                # udp, tcp or tls
+      # - JANUS_TURN_TYPE=udp                # how Janus reaches the TURN server: udp, tcp or
+      #                                      # tls (TLS over TCP, turns:, often port 5349/443)
       # - JANUS_TURN_SECRET=change-me        # TURN server's shared secret (coturn static-auth-secret)
       # - JANUS_TURN_TTL=90d                 # validity of the generated credentials
 
