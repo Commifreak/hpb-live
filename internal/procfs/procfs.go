@@ -32,6 +32,8 @@ type Process struct {
 	FDErr      string // reason if FDs could not be read
 	FDSoft     uint64 // 0 = unknown, math.MaxUint64 = unlimited
 	FDHard     uint64
+	UID        int // real UID, -1 if unknown
+	GID        int // real GID, -1 if unknown
 }
 
 // FS reads from a proc mount.
@@ -68,7 +70,7 @@ func (f *FS) Processes() ([]Process, error) {
 
 // Process reads one process.
 func (f *FS) Process(pid int) (Process, error) {
-	p := Process{PID: pid, FDs: -1}
+	p := Process{PID: pid, FDs: -1, UID: -1, GID: -1}
 	ps := strconv.Itoa(pid)
 	stat, err := os.ReadFile(f.path(ps, "stat"))
 	if err != nil {
@@ -97,6 +99,10 @@ func (f *FS) Process(pid int) (Process, error) {
 			switch {
 			case strings.HasPrefix(line, "VmRSS:"):
 				p.RSSBytes = parseKB(line)
+			case strings.HasPrefix(line, "Uid:"):
+				p.UID = firstInt(strings.TrimPrefix(line, "Uid:"))
+			case strings.HasPrefix(line, "Gid:"):
+				p.GID = firstInt(strings.TrimPrefix(line, "Gid:"))
 			case strings.HasPrefix(line, "Threads:"):
 				p.Threads, _ = strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "Threads:")))
 			}
@@ -121,6 +127,20 @@ func (f *FS) Process(pid int) (Process, error) {
 		}
 	}
 	return p, nil
+}
+
+// firstInt returns the first number of a status line such as "Uid: 1000 1000
+// 1000 1000" (real, effective, saved, filesystem), or -1.
+func firstInt(s string) int {
+	f := strings.Fields(s)
+	if len(f) == 0 {
+		return -1
+	}
+	n, err := strconv.Atoi(f[0])
+	if err != nil {
+		return -1
+	}
+	return n
 }
 
 func parseKB(line string) uint64 {

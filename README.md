@@ -87,7 +87,7 @@ container's network namespace, which hpb-live joins.
 hpb-live (as in the example below). On start, hpb-live edits
 `/etc/janus/janus.transport.websockets.jcfg` inside the running HPB container (through
 `/proc/<janus-pid>/root`, which works because it shares the PID namespace and runs as the
-same UID 1000). It changes exactly three settings, `admin_ws`, `admin_ws_ip` and
+same UID and GID, 1000:122). It changes exactly three settings, `admin_ws`, `admin_ws_ip` and
 `admin_ws_acl`, and adds a comment line at the top; everything else stays as it is.
 
 By default hpb-live **restarts nothing**. Janus reads the file only at start, so the dashboard
@@ -136,7 +136,7 @@ services:
     restart: unless-stopped
     network_mode: "service:hpb"
     pid: "service:hpb"
-    user: "1000:1000"
+    user: "1000:122"   # UID:GID of the HPB processes, see below
     depends_on:
       - hpb
     environment:
@@ -150,6 +150,13 @@ services:
 volumes:
   hpb-live-data:
 ```
+
+`user` must match **both** UID and GID of the HPB processes: the kernel lets hpb-live
+read `/proc/<pid>/root` (config patching) and `/proc/<pid>/environ` (TURN defaults) only
+then. The AIO talk image runs as user and group `eturnal`, i.e. `1000:122`; check yours
+with `docker exec nextcloud-hpb id`. With a wrong GID (e.g. `1000:1000`) file descriptors
+are still readable, but patching fails with “permission denied”; the dashboard then shows
+the exact `user:` value to use.
 
 A complete example is in [`docker-compose.example.yml`](docker-compose.example.yml).
 
@@ -366,7 +373,7 @@ The TURN test adds `hpb_live_turn_check_ok{transport,port}`, `hpb_live_turn_allo
 | “Janus config patched … restart pending” | Expected after option A: restart the HPB, then hpb-live (`docker restart nextcloud-hpb hpb-live`) |
 | “The Janus Admin API is disabled in the HPB container” | Neither option from step 1 is set up |
 | `Janus Admin API: connect … connection refused` | The config file from step 1 is not mounted, or the HPB was not restarted afterwards |
-| “cannot read/write janus.transport.websockets.jcfg … permission denied” | hpb-live does not run as UID 1000 (`user: "1000:1000"`) |
+| “cannot read/write janus.transport.websockets.jcfg … permission denied” or “cannot read the HPB container's environment” | hpb-live does not run with the UID **and** GID of the HPB processes: use the `user:` value from the message (AIO talk: `"1000:122"`) |
 | “… read-only file system” | The file is mounted (option B); edit the mounted file, or remove the mount to use option A |
 | Signaling `connection refused` after an HPB restart | hpb-live still holds the old network namespace: restart hpb-live too |
 | “TURN server … written to janus.jcfg; Janus uses it only after a restart” | Expected after enabling `JANUS_TURN` or after an HPB update: restart, or set `JANUS_AUTO_RESTART=true` |
@@ -377,7 +384,7 @@ The TURN test adds `hpb_live_turn_check_ok{transport,port}`, `hpb_live_turn_allo
 | Janus has a TURN server, but calls still have no media | Check that the TURN server accepts the secret (TURN server log: `401`/`403` for user `…:hpb-live-janus`), that `JANUS_TURN_TYPE` matches a listener of the TURN server, and that the TURN server's relay ports are reachable from the clients |
 | `janus error 403: Unauthorized request` | `JANUS_ADMIN_SECRET` does not match `admin_secret` in the image's `janus.jcfg` |
 | “HPB processes not visible” | `pid: "service:hpb"` missing |
-| “Cannot read file descriptors” | hpb-live does not run as UID 1000 (`user: "1000:1000"`) |
+| “Cannot read file descriptors” | hpb-live does not run with the UID of the HPB processes: use the `user:` value from the message (AIO talk: `"1000:122"`) |
 | Dashboard unreachable after an HPB update | `docker compose up -d --force-recreate hpb-live` |
 | Live view stalls behind a proxy | The proxy buffers responses; disable buffering for `/api/live` |
 

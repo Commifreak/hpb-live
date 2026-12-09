@@ -45,3 +45,18 @@ func TestPrometheusText(t *testing.T) {
 		t.Fatalf("leak: %s", out)
 	}
 }
+
+func TestPrometheusTextHostLabel(t *testing.T) {
+	r := New()
+	out := r.PrometheusText(`signaling_http_client_pool_connections{host="cloud.example.com"} 0
+x{address="192.0.2.10:3478"} 1
+y{host="127.0.0.1:8081"} 1`)
+	for _, leak := range []string{"cloud.example.com", "192.0.2.10"} {
+		if strings.Contains(out, leak) {
+			t.Fatalf("leak %s: %s", leak, out)
+		}
+	}
+	if !strings.Contains(out, `host="127.0.0.1:8081"`) {
+		t.Fatalf("loopback should stay readable: %s", out)
+	}
+}

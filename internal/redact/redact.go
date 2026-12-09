@@ -214,7 +214,9 @@ func (r *Redactor) JSON(raw []byte) any {
 }
 
 // PrometheusText redacts Prometheus exposition text: label values named
-// room/backend/url/host are replaced, everything else goes through String.
+// room/backend/url/host/address are replaced (host and address as bare host
+// names, e.g. signaling_http_client_pool_connections{host="cloud.example.com"}),
+// everything else goes through String.
 func (r *Redactor) PrometheusText(text string) string {
 	reLabel := regexp.MustCompile(`(room|backend|url|host|address)="([^"]*)"`)
 	text = reLabel.ReplaceAllStringFunc(text, func(m string) string {
@@ -222,6 +224,11 @@ func (r *Redactor) PrometheusText(text string) string {
 		switch sub[1] {
 		case "room":
 			return sub[1] + `="` + r.Opaque("room", sub[2]) + `"`
+		case "host", "address":
+			if sub[2] == "" {
+				return m
+			}
+			return sub[1] + `="` + r.Host(sub[2]) + `"`
 		default:
 			return sub[1] + `="` + r.String(sub[2]) + `"`
 		}

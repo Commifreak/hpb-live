@@ -14,10 +14,11 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 
 FROM scratch
 COPY --from=build /out/hpb-live /hpb-live
-COPY --from=build --chown=1000:1000 /out/data /data
-# Same UID as the processes in the AIO Talk container, required to read their
-# file descriptor counts from /proc/<pid>/fd.
-USER 1000:1000
+COPY --from=build --chown=1000:122 /out/data /data
+# Same UID and GID as the processes in the AIO Talk container (user and group
+# "eturnal"): the UID is needed for /proc/<pid>/fd, UID and GID together for
+# /proc/<pid>/root (config patching) and /proc/<pid>/environ.
+USER 1000:122
 ENV DATA_DIR=/data \
     LISTEN=:8090
 VOLUME /data

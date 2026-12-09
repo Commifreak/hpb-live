@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -396,7 +397,7 @@ func (c *Collector) alerts(s *Snapshot) []Alert {
 			continue
 		}
 		if g.FDs < 0 && g.FDErr != "" {
-			add("info", "system", "Cannot read file descriptors of %s (%s): run hpb-live with the same UID as the HPB container (user: \"1000:1000\")", g.Role, g.FDErr)
+			add("info", "system", "Cannot read file descriptors of %s (%s): %s", g.Role, g.FDErr, idHint(g.UID, g.GID, os.Getuid(), os.Getgid()))
 			continue
 		}
 		switch {

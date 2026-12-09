@@ -199,6 +199,8 @@ func (s *Server) procDebug(rd *redact.Redactor) any {
 		FDSoft  uint64 `json:"fd_soft"`
 		Threads int    `json:"threads"`
 		RSS     uint64 `json:"rss"`
+		UID     int    `json:"uid"`
+		GID     int    `json:"gid"`
 	}
 	out := []p{}
 	for _, x := range procs {
@@ -206,7 +208,7 @@ func (s *Server) procDebug(rd *redact.Redactor) any {
 		if len(cmd) > 200 {
 			cmd = cmd[:200]
 		}
-		out = append(out, p{x.PID, x.Comm, rd.String(cmd), x.State, x.FDs, x.FDErr, x.FDSoft, x.Threads, x.RSSBytes})
+		out = append(out, p{x.PID, x.Comm, rd.String(cmd), x.State, x.FDs, x.FDErr, x.FDSoft, x.Threads, x.RSSBytes, x.UID, x.GID})
 	}
 	devs, _ := fs.NetDevs()
 	ifaces := []string{}
