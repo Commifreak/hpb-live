@@ -469,18 +469,106 @@ function renderStreams(s) {
   }
   box.appendChild(table(headers, rows, j.ok ? "No published streams" : "Janus Admin API not reachable"));
   const cfg = j.config;
+  const cfgLine = (badgeCls, badgeText, text) => box.appendChild(el("p", { class: "small" }, [
+    el("span", { class: "badge " + badgeCls, text: badgeText }), " ", el("span", { class: "muted", text: text }),
+  ]));
   if (cfg && cfg.state !== "active") {
     const label = { restart_pending: ["warn", "Restart pending"], not_patched: ["warn", "Admin API disabled"], error: ["crit", "Config error"], unknown: ["", "Config unknown"] }[cfg.state] || ["", cfg.state];
-    box.appendChild(el("p", { class: "small" }, [
-      el("span", { class: "badge " + label[0], text: label[1] }), " ",
-      el("span", { class: "muted", text: (cfg.message || "") + (cfg.patched_at ? " (patched " + new Date(cfg.patched_at).toLocaleString() + ")" : "") }),
-    ]));
+    cfgLine(label[0], label[1], (cfg.message || "") + (cfg.patched_at ? " (patched " + new Date(cfg.patched_at).toLocaleString() + ")" : ""));
+  }
+  if (cfg && cfg.turn) {
+    const t = cfg.turn;
+    const label = { active: ["good", "TURN"], restart_pending: ["warn", "TURN: restart pending"], external: ["", "TURN"], error: ["crit", "TURN error"], unknown: ["", "TURN unknown"] }[t.state] || ["", "TURN"];
+    cfgLine(label[0], label[1], (t.message || "") + (t.expires ? " · credentials valid until " + new Date(t.expires).toLocaleDateString() : ""));
+  }
+  if (cfg && cfg.restarted_at) {
+    cfgLine("", "Janus restarted", "by hpb-live at " + new Date(cfg.restarted_at).toLocaleString() + " to apply the configuration");
   }
   if (j.ok) {
     box.appendChild(el("p", { class: "muted small", text:
       "Janus " + (j.version || "") + " · " + j.sessions + " session(s), " + j.handles + " handle(s), " + j.video_rooms + " video room(s)" +
       (j.orphan_subscribers ? " · " + j.orphan_subscribers + " subscription(s) without publisher" : "") +
       " · polled in " + j.poll_ms + " ms" }));
+  }
+}
+
+function fmtMs(v) { return v < 1 ? "<1 ms" : v < 1000 ? fmtNum(v) + " ms" : fmtNum(v / 1000) + " s"; }
+
+function fmtInterval(sec) { return sec % 60 === 0 ? sec / 60 + " min" : fmtDuration(sec); }
+
+function stepCell(step, emptyText) {
+  if (!step) return td(emptyText || "–", "muted");
+  if (!step.ok && !step.error) return el("td", { class: "cell-msg muted small", text: step.note || "–" });
+  const parts = [];
+  if (step.ok) {
+    parts.push(el("span", { class: "badge good", text: fmtMs(step.ms) }));
+    if (step.addr) parts.push(el("div", { class: "mono small", text: step.addr, title: step.note || "" }));
+  } else {
+    parts.push(el("span", { class: "badge crit", text: "failed" }));
+    parts.push(el("div", { class: "small", text: step.error }));
+    if (step.note) parts.push(el("div", { class: "muted small", text: step.note }));
+  }
+  return el("td", { class: "cell-msg" }, parts);
+}
+
+function tlsCell(t) {
+  if (!t) return td("–", "muted");
+  const until = t.not_after && !t.not_after.startsWith("0001") ? "valid until " + new Date(t.not_after).toLocaleDateString() : "";
+  const parts = [el("span", { class: "badge " + (t.verify_error ? "warn" : "good"), text: t.verify_error ? "not trusted" : "valid" })];
+  parts.push(el("div", { class: "small", text: [t.version, t.subject, until].filter(Boolean).join(" · ") }));
+  if (t.verify_error) parts.push(el("div", { class: "muted small", text: t.verify_error + " (browsers using turns: reject it; Janus does not check)" }));
+  return el("td", { class: "cell-msg" }, parts);
+}
+
+function renderTURN(s) {
+  const box = document.getElementById("turn"), note = document.getElementById("turn-note"), btn = document.getElementById("turn-run");
+  const t = s.turn_test;
+  box.textContent = "";
+  btn.disabled = state.turnRunning || (t && t.running);
+  btn.textContent = btn.disabled ? "Testing…" : "Test now";
+  const every = t && t.interval ? "every " + fmtInterval(t.interval) : "on demand only (TURN_TEST_INTERVAL=0)";
+  if (!t || (!t.result && !t.error)) {
+    note.textContent = "Tests " + every;
+    box.appendChild(el("p", { class: "muted pad", text: "No test yet. The first test runs 20 s after start." }));
+    return;
+  }
+  if (t.error) {
+    note.textContent = "Tests " + every;
+    box.appendChild(el("p", { class: "pad" }, [el("span", { class: "badge crit", text: "Not configured" }), " ", el("span", { class: "muted", text: t.error })]));
+    return;
+  }
+  const r = t.result;
+  const addrs = (r.addresses || []).filter((a) => a !== r.server);
+  note.textContent = r.server + (addrs.length ? " (" + addrs.join(", ") + ")" : "") +
+    " · tested " + new Date(r.time).toLocaleTimeString() + " in " + fmtMs(r.duration_ms) + " · " + every;
+  if (r.error) {
+    box.appendChild(el("p", { class: "pad" }, [el("span", { class: "badge crit", text: "Failed" }), " ", el("span", { text: r.error })]));
+    return;
+  }
+  const headers = ["Transport", "Connect", { t: "STUN binding", title: "Mapped address: this host's public address as seen by the server" },
+    { t: "TURN allocation", title: "Allocation with credentials derived from the secret; shows the relay address" },
+    { t: "Relay round trip", title: "A packet from a second socket to the relay address and back" }, "TLS certificate"];
+  const rows = r.checks.map((c) => el("tr", null, [
+    el("td", null, [el("span", { class: "badge " + (c.ok ? "good" : "crit"), text: c.transport.toUpperCase() + " " + c.port }),
+      t.janus_target === c.transport + ":" + c.port ? el("div", { class: "muted small", text: "used by Janus" }) : null]),
+    stepCell(c.connect, c.transport === "udp" ? "n/a" : "–"),
+    stepCell(c.stun), stepCell(c.allocate), stepCell(c.relay), tlsCell(c.tls),
+  ]));
+  box.appendChild(table(headers, rows, "No targets"));
+}
+
+async function runTURNTest() {
+  state.turnRunning = true;
+  if (state.snapshot) renderTURN(state.snapshot);
+  try {
+    const res = await fetch("api/turntest", { method: "POST", headers: { "X-Requested-With": "hpb-live" }, credentials: "same-origin" });
+    const data = await res.json();
+    if (state.snapshot) state.snapshot.turn_test = data;
+  } catch (e) {
+    console.warn("turn test failed", e);
+  } finally {
+    state.turnRunning = false;
+    if (state.snapshot) renderTURN(state.snapshot);
   }
 }
 
@@ -591,6 +679,7 @@ function renderLive(s) {
   renderRooms(s);
   renderStreams(s);
   renderClients(s);
+  renderTURN(s);
   renderProcesses(s);
   renderDetails(s);
   for (const c of state.charts) c.setCurrent(s.metrics);
@@ -720,6 +809,7 @@ function setupTheme() {
 document.addEventListener("DOMContentLoaded", () => {
   if (!RANGES.some((r) => r[0] === state.range)) state.range = "1h";
   setupTheme();
+  document.getElementById("turn-run").addEventListener("click", runTURNTest);
   setupHistory();
   loadDaily();
   connectLive();

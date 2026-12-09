@@ -42,6 +42,10 @@ type Collector struct {
 	janusBusy   bool
 	janusConfig JanusConfigStatus
 	patchedAt   *time.Time // only used by runJanusConfig
+	restartedAt *time.Time // only used by runJanusConfig
+
+	turnMu   sync.Mutex
+	turnTest TURNTestSnapshot
 }
 
 // New creates a collector. salt is used to hash room tokens and session ids.
@@ -66,6 +70,9 @@ func (c *Collector) Run(ctx context.Context, onSnapshot func(*Snapshot)) {
 	if c.jp != nil {
 		go c.runJanus(ctx)
 		go c.runJanusConfig(ctx)
+	}
+	if c.cfg.TURNTestInterval > 0 {
+		go c.runTURNTests(ctx)
 	}
 	tick := time.NewTicker(c.cfg.PollInterval)
 	defer tick.Stop()
@@ -181,6 +188,7 @@ func (c *Collector) collect(ctx context.Context) *Snapshot {
 			snap.Janus.Error = "waiting for first poll"
 		}
 	}
+	snap.TURNTest = c.turnTestSnapshot()
 	if snap.Janus.Publishers == nil {
 		snap.Janus.Publishers = []PublisherInfo{}
 	}
@@ -348,6 +356,15 @@ func (c *Collector) alerts(s *Snapshot) []Alert {
 		}
 		for _, w := range s.Signaling.Warnings {
 			add("warn", "signaling", "%s", w)
+		}
+	}
+	turnAlerts(s.TURNTest, add)
+	if cfg := s.Janus.Config; cfg != nil && cfg.TURN != nil && cfg.TURN.State != CfgActive && cfg.TURN.Message != "" {
+		switch cfg.TURN.State {
+		case CfgExternal:
+			add("info", "janus", "%s", cfg.TURN.Message)
+		default: // restart pending, error, unknown: media relaying may not work
+			add("warn", "janus", "%s", cfg.TURN.Message)
 		}
 	}
 	if cfg := s.Janus.Config; cfg != nil && cfg.State != CfgActive && cfg.Message != "" {

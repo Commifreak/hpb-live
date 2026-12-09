@@ -12,6 +12,8 @@ import (
 	"time"
 	_ "time/tzdata" // allow TZ=Europe/Berlin in a scratch image
 
+	_ "golang.org/x/crypto/x509roots/fallback" // CA roots for TLS checks in a scratch image
+
 	"github.com/commifreak/hpb-live/internal/collector"
 	"github.com/commifreak/hpb-live/internal/config"
 	"github.com/commifreak/hpb-live/internal/logx"

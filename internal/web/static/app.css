@@ -245,3 +245,7 @@ footer { color: var(--text-2); font-size: 12px; text-align: center; padding: 24p
   .dot, .badge::before, .meter > span { forced-color-adjust: none; }
 }
 .visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.section-head .btn { margin-left: auto; }
+.cell-msg { white-space: normal; min-width: 11em; max-width: 26em; vertical-align: top; }
+.cell-msg .small { margin-top: 2px; overflow-wrap: anywhere; }
+.pad { padding: 12px 4px; margin: 0; }

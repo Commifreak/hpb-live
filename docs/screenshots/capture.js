@@ -26,6 +26,8 @@ async function open(browser, colorScheme) {
   }
   await page.waitForSelector(".tile");
   await page.click('#range-filters button:has-text("15m")');
+  await page.click("#turn-run");
+  await page.waitForFunction(() => document.getElementById("turn-run").textContent === "Test now", null, { timeout: 30000 });
   await page.waitForTimeout(2500);
   return { page, errors };
 }
@@ -61,6 +63,7 @@ async function sections(page, file, ...selectors) {
       }
       await page.evaluate(() => { document.querySelector(".topbar").style.position = "static"; });
       await sections(page, "streams.png", "#h-streams");
+      await sections(page, "turn.png", "#h-turn");
       await sections(page, "processes.png", "#h-system", "#details");
     }
     if (errors.length) console.error(scheme, "page errors:", errors);

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -27,6 +28,12 @@ func (s *Server) handleDebug(w http.ResponseWriter, r *http.Request) {
 	}
 	if h, err := os.Hostname(); err == nil {
 		extra = append(extra, h)
+	}
+	if s.cfg.JanusTURNServer != "" {
+		extra = append(extra, s.cfg.JanusTURNServer)
+	}
+	if snap := s.col.Latest(); snap != nil && snap.Janus.Config != nil && snap.Janus.Config.TURN != nil && snap.Janus.Config.TURN.Server != "" {
+		extra = append(extra, snap.Janus.Config.TURN.Server)
 	}
 	rd := redact.New(extra...)
 
@@ -72,7 +79,13 @@ func (s *Server) handleDebug(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if snap := s.col.Latest(); snap != nil {
-		bundle["snapshot"] = redactSnapshot(rd, snap)
+		// Field-specific redaction first (stable client placeholders), then
+		// every remaining string, so that new snapshot fields cannot leak
+		// addresses or host names.
+		red := redactSnapshot(rd, snap)
+		if raw, err := json.Marshal(red); err == nil {
+			bundle["snapshot"] = rd.JSON(raw)
+		}
 	}
 	bundle["procfs"] = s.procDebug(rd)
 

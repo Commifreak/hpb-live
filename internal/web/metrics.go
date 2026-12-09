@@ -103,6 +103,21 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if snap.Janus.Enabled {
 		fmt.Fprintf(&b, "hpb_live_up{source=\"janus\"} %d\n", up(snap.Janus.OK))
 	}
+	if t := snap.TURNTest; t != nil && t.Result != nil && t.Result.Error == "" {
+		r := t.Result
+		fmt.Fprintf(&b, "# HELP hpb_live_turn_check_ok Whether STUN and TURN allocation worked in the last TURN test\n# TYPE hpb_live_turn_check_ok gauge\n")
+		for _, ch := range r.Checks {
+			fmt.Fprintf(&b, "hpb_live_turn_check_ok{transport=%q,port=\"%d\"} %d\n", ch.Transport, ch.Port, up(ch.OK))
+		}
+		fmt.Fprintf(&b, "# HELP hpb_live_turn_allocate_ms Duration of the TURN allocation in the last TURN test\n# TYPE hpb_live_turn_allocate_ms gauge\n")
+		for _, ch := range r.Checks {
+			if ch.Allocate != nil && ch.Allocate.OK {
+				fmt.Fprintf(&b, "hpb_live_turn_allocate_ms{transport=%q,port=\"%d\"} %g\n", ch.Transport, ch.Port, ch.Allocate.Ms)
+			}
+		}
+		fmt.Fprintf(&b, "# HELP hpb_live_turn_test_timestamp_seconds Time of the last TURN test\n# TYPE hpb_live_turn_test_timestamp_seconds gauge\n")
+		fmt.Fprintf(&b, "hpb_live_turn_test_timestamp_seconds %d\n", r.Time.Unix())
+	}
 	fmt.Fprintf(&b, "# HELP hpb_live_process_fds Open file descriptors per HPB process group\n# TYPE hpb_live_process_fds gauge\n")
 	for _, g := range snap.System.Processes {
 		if g.FDs >= 0 {
