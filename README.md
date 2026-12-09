@@ -298,7 +298,7 @@ port; set `TURN_TEST_TARGETS=udp:3478,tcp:3478,tls:443` for other listeners) it 
 | Step | What it shows |
 |---|---|
 | Connect | TCP/TLS connection to the listener |
-| STUN binding | The server answers; shows this host's public address as the server sees it |
+| STUN binding | The server answers; shows this host's address as the server sees it (a private address means the TURN server is in the same network, without NAT in between) |
 | TURN allocation | Credentials derived from the secret are accepted; shows the relay address |
 | Relay round trip | A packet from a second socket of this host reaches the relay address and the answer comes back (as a client sending media to a relay candidate of Janus) |
 | TLS certificate | Version, name and expiry; whether browsers would trust it (`turns:`) |
