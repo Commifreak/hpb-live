@@ -189,7 +189,12 @@ plus `hpb_live_up{source=...}` and per-process `hpb_live_process_fds`,
 
 Almost all media connections show as **TURN** relayed: this is expected with the AIO
 container, because Janus only has container-internal addresses and clients reach it through
-the bundled eturnal server. The client address is then taken from the client's ICE candidates.
+a TURN server, either the bundled eturnal or an external one such as coturn. The client
+address is then taken from the client's ICE candidates.
+
+If you use an external TURN server (e.g. coturn), eturnal still runs inside the AIO container
+but stays idle; it is listed in the process table anyway. hpb-live does not query the TURN
+server itself; relayed connections are visible through Janus.
 
 ## Building
 

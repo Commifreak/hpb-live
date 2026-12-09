@@ -494,7 +494,7 @@ function renderClients(s) {
   box.appendChild(table(["Client address", "Participants", { t: "Publishing", r: 1 }, { t: "Receiving", r: 1 },
     { t: "Upload", r: 1 }, { t: "Download", r: 1 }, { t: "Worst loss", r: 1 }, { t: "Avg RTT", r: 1 }, "Connection"], rows,
     j.ok ? "No media connections" : "Janus Admin API not reachable"));
-  box.appendChild(el("p", { class: "muted small", text: "Client addresses are shown live only and are never stored. With the bundled TURN server most connections are relayed; the address is then taken from the client's ICE candidates." }));
+  box.appendChild(el("p", { class: "muted small", text: "Client addresses are shown live only and are never stored. Connections relayed through a TURN server (eturnal in the container or an external one such as coturn) are attributed to the client address from its ICE candidates." }));
 }
 
 function meter(pct) {

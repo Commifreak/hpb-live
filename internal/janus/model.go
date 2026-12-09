@@ -209,10 +209,12 @@ func ParseCandidate(s string) (Candidate, bool) {
 }
 
 // ClientAddress returns the best guess of the client's public address from
-// the remote candidates and the selected pair. In typical AIO setups all
-// media is relayed through the bundled TURN server, so the selected remote
-// address is the TURN relay; the client's own address is then taken from its
-// server-reflexive candidate or the relay candidate's related address.
+// the remote candidates and the selected pair. In typical AIO setups Janus
+// only has container-internal addresses, so media is relayed through a TURN
+// server (the bundled eturnal or an external one such as coturn) and the
+// selected remote address is the TURN relay; the client's own address is then
+// taken from its server-reflexive candidate or the relay candidate's related
+// address.
 func ClientAddress(remoteCandidates []string, pair SelectedPair) string {
 	var srflx, relayRaddr, host string
 	for _, cs := range remoteCandidates {
