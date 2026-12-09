@@ -70,7 +70,7 @@ func buildSystem(fs *procfs.FS, prev *systemPrev, now time.Time, ifaces []string
 		}
 		g, ok := groups[role]
 		if !ok {
-			g = &ProcGroup{Role: role, PIDs: []int{}}
+			g = &ProcGroup{Role: role, PIDs: []int{}, UID: p.UID, GID: p.GID}
 			groups[role] = g
 		}
 		g.Count++

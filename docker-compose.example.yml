@@ -30,7 +30,10 @@ services:
     # /proc then shows the HPB processes (CPU, memory, file descriptors).
     network_mode: "service:hpb"
     pid: "service:hpb"
-    user: "1000:1000"   # same UID as the HPB processes (file descriptors, config patching)
+    # UID *and* GID of the HPB processes (AIO talk: user/group "eturnal" =
+    # 1000:122; check with "docker exec nextcloud-hpb id"). With another GID,
+    # config patching and reading the HPB's environment fail.
+    user: "1000:122"
     depends_on:
       - hpb
     environment:

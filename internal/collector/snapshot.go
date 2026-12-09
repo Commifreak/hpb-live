@@ -219,6 +219,8 @@ type ProcGroup struct {
 	FDPct   float64 `json:"fd_pct"`
 	FDErr   string  `json:"fd_error,omitempty"`
 	UptimeS float64 `json:"uptime_s"`
+	UID     int     `json:"uid"` // of the first process, -1 if unknown
+	GID     int     `json:"gid"`
 }
 
 // HostInfo describes the Docker host (values from /proc are host-wide).

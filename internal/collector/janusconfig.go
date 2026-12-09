@@ -136,7 +136,7 @@ func (c *Collector) checkJanusConfig(adminOK bool, adminErr string) JanusConfigS
 		return err == nil && startedOK && fi.ModTime().After(started.Add(time.Second))
 	}
 
-	c.checkAdmin(&st, adminOK, adminErr, root, newer)
+	c.checkAdmin(&st, proc, adminOK, adminErr, root, newer)
 	if c.cfg.JanusTURN {
 		st.TURN = c.checkTURN(proc, root, newer)
 	}
@@ -149,7 +149,7 @@ func (c *Collector) checkJanusConfig(adminOK bool, adminErr string) JanusConfigS
 }
 
 // checkAdmin handles the Admin API in janus.transport.websockets.jcfg.
-func (c *Collector) checkAdmin(st *JanusConfigStatus, adminOK bool, adminErr, root string, newer func(string) bool) {
+func (c *Collector) checkAdmin(st *JanusConfigStatus, proc procfs.Process, adminOK bool, adminErr, root string, newer func(string) bool) {
 	pendingHint := restartHint
 	if c.cfg.JanusAutoRestart {
 		pendingHint = autoRestartHint
@@ -161,7 +161,7 @@ func (c *Collector) checkAdmin(st *JanusConfigStatus, adminOK bool, adminErr, ro
 	path := root + janus.ConfigFile
 	b, err := os.ReadFile(path)
 	if err != nil {
-		st.State, st.Message = CfgError, describeFSErr("read", janus.ConfigFile, err)
+		st.State, st.Message = CfgError, describeFSErr("read", janus.ConfigFile, err, proc)
 		return
 	}
 	text := string(b)
@@ -181,7 +181,7 @@ func (c *Collector) checkAdmin(st *JanusConfigStatus, adminOK bool, adminErr, ro
 			return
 		}
 		if err := writeVerified(path, patched, func(s string) bool { return janus.InspectConfig(s) == janus.ConfigAdminLocal }); err != nil {
-			st.State, st.Message = CfgError, describeFSErr("write", janus.ConfigFile, err)
+			st.State, st.Message = CfgError, describeFSErr("write", janus.ConfigFile, err, proc)
 			return
 		}
 		now := time.Now().UTC()
@@ -214,7 +214,11 @@ func (c *Collector) desiredTURN(proc procfs.Process) (janus.TURNSettings, string
 	if t.Server == "" || t.Port == 0 || secret == "" {
 		env, err := c.fs.Environ(proc.PID, "TURN_DOMAIN", "NC_DOMAIN", "TALK_PORT", "TURN_SECRET")
 		if err != nil {
-			return t, "", fmt.Errorf("cannot read the HPB container's environment (%v); set JANUS_TURN_SERVER, JANUS_TURN_PORT and JANUS_TURN_SECRET", errReason(err))
+			msg := fmt.Sprintf("cannot read the HPB container's environment (%v)", errReason(err))
+			if errors.Is(err, fs.ErrPermission) {
+				msg += ": " + permissionHint(proc) + ","
+			}
+			return t, "", errors.New(msg + " or set JANUS_TURN_SERVER, JANUS_TURN_PORT and JANUS_TURN_SECRET")
 		}
 		if t.Server == "" {
 			t.Server = env["TURN_DOMAIN"]
@@ -255,7 +259,7 @@ func (c *Collector) checkTURN(proc procfs.Process, root string, newer func(strin
 	path := root + cfgFile
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return fail(CfgError, describeFSErr("read", cfgFile, err))
+		return fail(CfgError, describeFSErr("read", cfgFile, err, proc))
 	}
 	text := string(b)
 	cur := janus.InspectTURN(text)
@@ -284,7 +288,7 @@ func (c *Collector) checkTURN(proc procfs.Process, root string, newer func(strin
 			return fail(CfgError, "cannot set TURN in janus.jcfg: "+err.Error())
 		}
 		if err := writeVerified(path, patched, func(s string) bool { return janus.InspectTURN(s).Settings == want }); err != nil {
-			return fail(CfgError, describeFSErr("write", cfgFile, err))
+			return fail(CfgError, describeFSErr("write", cfgFile, err, proc))
 		}
 		exp, expOK = janus.TURNExpiry(want.User)
 		logx.Infof("janus turn: wrote %s:%d (%s) to %s, credentials valid until %s",
@@ -414,12 +418,32 @@ func errReason(err error) string {
 	return err.Error()
 }
 
-func describeFSErr(op, file string, err error) string {
+// permissionHint explains a permission error on /proc/<pid>/root or
+// /proc/<pid>/environ of an HPB process. The kernel allows these only when
+// UID *and* GID equal those of the process (supplementary groups do not
+// count). The AIO talk image runs as 1000:122 (user and group "eturnal"), so
+// user: "1000:1000" is not enough.
+func permissionHint(target procfs.Process) string {
+	return idHint(target.UID, target.GID, os.Getuid(), os.Getgid())
+}
+
+func idHint(uid, gid, myUID, myGID int) string {
+	switch {
+	case uid < 0 || gid < 0:
+		return `run hpb-live with the same UID and GID as the HPB processes (user: "<uid>:<gid>", see "docker exec <hpb> id")`
+	case uid == myUID && gid == myGID:
+		return fmt.Sprintf("hpb-live already runs as %d:%d like the HPB processes; the kernel still refuses access (process not dumpable or different capabilities)", uid, gid)
+	default:
+		return fmt.Sprintf(`run hpb-live as user: "%d:%d" (the HPB processes run as %d:%d, hpb-live as %d:%d; UID and GID must both match)`, uid, gid, uid, gid, myUID, myGID)
+	}
+}
+
+func describeFSErr(op, file string, err error, target procfs.Process) string {
 	reason := errReason(err)
 	msg := fmt.Sprintf("cannot %s %s in the HPB container (%s)", op, filepath.Base(file), reason)
 	switch {
 	case errors.Is(err, fs.ErrPermission):
-		msg += ": run hpb-live with the same UID as Janus (user: \"1000:1000\")"
+		msg += ": " + permissionHint(target)
 	case errors.Is(err, fs.ErrNotExist):
 		msg += ": unexpected HPB image layout"
 	case reason == "read-only file system":
