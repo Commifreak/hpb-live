@@ -24,6 +24,13 @@
 - **Images**: `:edge` is built from every push to `main`, `:latest` and `:X.Y.Z` from
   `vX.Y.Z` tags (`.github/workflows/docker.yml`). Keep README and workflow in step.
 
+## Workflow
+
+- Every change goes to `main` through a pull request from the working branch, never by a
+  direct push. Once the `build` workflow (tests and image) is green on the PR, merge it
+  (squash) without asking again; if CI fails, fix it on the branch first.
+- After a PR is merged, start the next change from the latest `main`.
+
 ## Before committing
 
 `gofmt -l .` (must be empty), `go vet ./...`, `go test ./...`.
