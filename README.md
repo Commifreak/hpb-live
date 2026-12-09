@@ -30,7 +30,7 @@ Single static Go binary, ~20 MB image, no external dependencies, no CDN.
 | Data | Source | Notes |
 |---|---|---|
 | Rooms, sessions, calls, publishers, latencies | signaling server `/api/v1/stats` and `/metrics` | Only answers requests from localhost (the AIO image configures no `[stats] allowed_ips`) |
-| Per-connection media statistics | Janus **Admin API** (`handle_info`) | Disabled in the AIO image, enabled with one mounted config file (see below) |
+| Per-connection media statistics | Janus **Admin API** (`handle_info`) | Disabled in the AIO image; hpb-live can enable it (localhost only), or you mount a config file (see below) |
 | CPU, memory, file descriptors per process | `/proc/<pid>` | Needs the HPB's PID namespace and the same UID (1000) |
 | Network traffic, sockets, UDP errors | `/proc/net/*` | Needs the HPB's network namespace |
 | Host CPU, load, memory, file handles | `/proc` | Host-wide values |
@@ -47,7 +47,34 @@ Nothing in the HPB has to be exposed.
 
 ### 1. Enable the Janus Admin API
 
-Copy [`deploy/janus.transport.websockets.jcfg`](deploy/janus.transport.websockets.jcfg) next to
+The AIO image ships Janus with the Admin API disabled. hpb-live needs it for the per-stream
+statistics; everything else works without it. There are two ways to enable it. Both bind the
+Admin API to `127.0.0.1:7188` and accept only requests from localhost, so it is **not
+reachable from the Docker network or from outside**, only from processes inside the HPB
+container's network namespace, which hpb-live joins.
+
+**Option A: let hpb-live patch the config (simplest).** Set `JANUS_PATCH_CONFIG=true` for
+hpb-live (as in the example below). On start, hpb-live edits
+`/etc/janus/janus.transport.websockets.jcfg` inside the running HPB container (through
+`/proc/<janus-pid>/root`, which works because it shares the PID namespace and runs as the
+same UID 1000). It changes exactly three settings, `admin_ws`, `admin_ws_ip` and
+`admin_ws_acl`, and adds a comment line at the top; everything else stays as it is.
+
+hpb-live **never restarts anything**. Janus reads the file only at start, so the dashboard
+then shows *“Janus config patched … restart pending”*. Restart when it suits you (running
+calls are interrupted), first the HPB, then hpb-live, because hpb-live lives in the HPB's
+network namespace:
+
+```bash
+docker restart nextcloud-hpb hpb-live
+```
+
+The patch survives restarts, but not a recreate of the HPB container (e.g. after an image
+update): the file is then back to the image default, hpb-live patches it again and the
+dashboard shows *restart pending* again. If you update the HPB often, use option B.
+
+**Option B: mount the config.** Copy
+[`deploy/janus.transport.websockets.jcfg`](deploy/janus.transport.websockets.jcfg) next to
 your `docker-compose.yml` and mount it into the HPB container:
 
 ```yaml
@@ -58,12 +85,10 @@ services:
       - ./janus.transport.websockets.jcfg:/etc/janus/janus.transport.websockets.jcfg:ro
 ```
 
-The file is the stock Janus sample with three changes (all marked `hpb-live`): the Janus API
-stays bound to `127.0.0.1` (as in the AIO image), and the Admin API is enabled on
-`127.0.0.1:7188`, accepting only requests from localhost. It is **not reachable from the
-Docker network or from outside**, only from processes inside the HPB container's network
-namespace, which hpb-live joins. Without this file hpb-live still works, but shows no
-per-stream statistics.
+The file is the Janus 1.4 sample with the same changes (all marked `hpb-live`), and the
+Janus API stays bound to `127.0.0.1` as in the AIO image. If a future image ships a newer
+Janus with new options in this file, the mounted copy hides them; option A always edits the
+image's own file.
 
 ### 2. Add hpb-live to the same compose file
 
@@ -72,7 +97,7 @@ services:
   hpb:
     image: ghcr.io/nextcloud-releases/aio-talk:latest
     container_name: nextcloud-hpb
-    # ... unchanged, plus the volume from step 1 ...
+    # ... unchanged (plus the volume, if you chose option B in step 1) ...
 
   hpb-live:
     image: ghcr.io/commifreak/hpb-live:latest
@@ -87,6 +112,7 @@ services:
       - AUTH_USERNAME=admin
       - AUTH_PASSWORD=choose-a-long-password
       - TZ=Europe/Berlin
+      - JANUS_PATCH_CONFIG=true   # option A from step 1
     volumes:
       - hpb-live-data:/data
 
@@ -136,6 +162,7 @@ All settings are environment variables.
 | `JANUS_ENABLED` | `true` | Use the Janus Admin API |
 | `JANUS_ADMIN_URL` | `ws://127.0.0.1:7188` | Janus Admin API WebSocket URL |
 | `JANUS_ADMIN_SECRET` | `janusoverlord` | Admin secret (Janus default from the image's `janus.jcfg`) |
+| `JANUS_PATCH_CONFIG` | `false` | Enable the Admin API in the HPB's Janus config if it is disabled (step 1, option A). Never restarts Janus |
 | `JANUS_POLL_INTERVAL` | `POLL_INTERVAL` | Poll interval of the Admin API (one request per connection) |
 | `JANUS_CONCURRENCY` | `16` | Parallel Admin API requests |
 | `SIGNALING_URL` | `http://127.0.0.1:8081` | Signaling server base URL |
@@ -180,7 +207,12 @@ plus `hpb_live_up{source=...}` and per-process `hpb_live_process_fds`,
 | Symptom | Cause |
 |---|---|
 | `HTTP 403` from the signaling server | hpb-live does not share the HPB's network namespace (`network_mode: "service:hpb"` missing) |
-| `Janus Admin API: connect … connection refused` | The config file from step 1 is not mounted, or the HPB was not restarted after mounting it |
+| “Janus config patched … restart pending” | Expected after option A: restart the HPB, then hpb-live (`docker restart nextcloud-hpb hpb-live`) |
+| “The Janus Admin API is disabled in the HPB container” | Neither option from step 1 is set up |
+| `Janus Admin API: connect … connection refused` | The config file from step 1 is not mounted, or the HPB was not restarted afterwards |
+| “cannot read/write janus.transport.websockets.jcfg … permission denied” | hpb-live does not run as UID 1000 (`user: "1000:1000"`) |
+| “… read-only file system” | The file is mounted (option B); edit the mounted file, or remove the mount to use option A |
+| Signaling `connection refused` after an HPB restart | hpb-live still holds the old network namespace: restart hpb-live too |
 | `janus error 403: Unauthorized request` | `JANUS_ADMIN_SECRET` does not match `admin_secret` in the image's `janus.jcfg` |
 | “HPB processes not visible” | `pid: "service:hpb"` missing |
 | “Cannot read file descriptors” | hpb-live does not run as UID 1000 (`user: "1000:1000"`) |

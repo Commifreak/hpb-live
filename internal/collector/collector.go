@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,6 +40,8 @@ type Collector struct {
 	janusMu     sync.Mutex
 	janusLatest JanusSnapshot
 	janusBusy   bool
+	janusConfig JanusConfigStatus
+	patchedAt   *time.Time // only used by runJanusConfig
 }
 
 // New creates a collector. salt is used to hash room tokens and session ids.
@@ -62,6 +65,7 @@ func New(cfg *config.Config, version string, salt []byte) *Collector {
 func (c *Collector) Run(ctx context.Context, onSnapshot func(*Snapshot)) {
 	if c.jp != nil {
 		go c.runJanus(ctx)
+		go c.runJanusConfig(ctx)
 	}
 	tick := time.NewTicker(c.cfg.PollInterval)
 	defer tick.Stop()
@@ -168,6 +172,9 @@ func (c *Collector) collect(ctx context.Context) *Snapshot {
 	if c.jp != nil {
 		c.janusMu.Lock()
 		snap.Janus = c.janusLatest
+		if cfg := c.janusConfig; cfg.State != "" {
+			snap.Janus.Config = &cfg
+		}
 		c.janusMu.Unlock()
 		if snap.Janus.PolledAt.IsZero() {
 			snap.Janus.Enabled = true
@@ -334,7 +341,7 @@ func (c *Collector) alerts(s *Snapshot) []Alert {
 		a = append(a, Alert{Level: level, Source: source, Message: fmt.Sprintf(format, args...)})
 	}
 	if !s.Signaling.OK {
-		add("crit", "signaling", "Signaling server not reachable: %s", s.Signaling.Error)
+		add("crit", "signaling", "%s", upperFirst(s.Signaling.Error))
 	} else {
 		if s.Signaling.MCU != nil && !s.Signaling.MCU.Connected {
 			add("crit", "signaling", "Signaling server is not connected to Janus")
@@ -343,7 +350,14 @@ func (c *Collector) alerts(s *Snapshot) []Alert {
 			add("warn", "signaling", "%s", w)
 		}
 	}
-	if s.Janus.Enabled && !s.Janus.OK && s.Janus.Error != "" {
+	if cfg := s.Janus.Config; cfg != nil && cfg.State != CfgActive && cfg.Message != "" {
+		switch cfg.State {
+		case CfgRestartPending, CfgNotPatched:
+			add("info", "janus", "%s", cfg.Message)
+		default:
+			add("warn", "janus", "Janus Admin API: %s", cfg.Message)
+		}
+	} else if s.Janus.Enabled && !s.Janus.OK && s.Janus.Error != "" {
 		add("warn", "janus", "Janus Admin API: %s", s.Janus.Error)
 	}
 	if s.Janus.OK {
@@ -418,3 +432,10 @@ func (c *Collector) Debug() DebugInfo {
 
 // ProcFS exposes the proc reader for the debug bundle.
 func (c *Collector) ProcFS() *procfs.FS { return c.fs }
+
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}

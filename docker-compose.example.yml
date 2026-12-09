@@ -1,5 +1,6 @@
 # Example: Nextcloud AIO Talk (HPB) with hpb-live as a sidecar.
-# Copy deploy/janus.transport.websockets.jcfg next to this file.
+# The Janus Admin API is enabled by hpb-live (JANUS_PATCH_CONFIG=true, see README,
+# step 1). After the first start, restart once: docker restart nextcloud-hpb hpb-live
 services:
   hpb:
     image: ghcr.io/nextcloud-releases/aio-talk:latest
@@ -12,9 +13,10 @@ services:
       - TURN_SECRET=change-me
       - SIGNALING_SECRET=change-me
       - INTERNAL_SECRET=change-me
-    volumes:
-      # Enables the Janus Admin API on 127.0.0.1:7188 inside this container only.
-      - ./janus.transport.websockets.jcfg:/etc/janus/janus.transport.websockets.jcfg:ro
+    # Alternative to JANUS_PATCH_CONFIG (README, step 1, option B): mount the
+    # config from deploy/ to enable the Janus Admin API on 127.0.0.1:7188.
+    # volumes:
+    #   - ./janus.transport.websockets.jcfg:/etc/janus/janus.transport.websockets.jcfg:ro
     networks:
       - proxy
     ulimits:
@@ -36,6 +38,9 @@ services:
       - AUTH_USERNAME=admin
       - AUTH_PASSWORD=change-me-too
       - TZ=Europe/Berlin
+      # Enable the Janus Admin API (localhost only) in the HPB container's config.
+      # hpb-live never restarts the HPB; the dashboard shows when a restart is pending.
+      - JANUS_PATCH_CONFIG=true
       # - METRICS_ENABLED=true   # Prometheus endpoint at /metrics (off by default)
       # - DEBUG=true             # verbose log output
     volumes:

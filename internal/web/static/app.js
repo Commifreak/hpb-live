@@ -468,6 +468,14 @@ function renderStreams(s) {
     }
   }
   box.appendChild(table(headers, rows, j.ok ? "No published streams" : "Janus Admin API not reachable"));
+  const cfg = j.config;
+  if (cfg && cfg.state !== "active") {
+    const label = { restart_pending: ["warn", "Restart pending"], not_patched: ["warn", "Admin API disabled"], error: ["crit", "Config error"], unknown: ["", "Config unknown"] }[cfg.state] || ["", cfg.state];
+    box.appendChild(el("p", { class: "small" }, [
+      el("span", { class: "badge " + label[0], text: label[1] }), " ",
+      el("span", { class: "muted", text: (cfg.message || "") + (cfg.patched_at ? " (patched " + new Date(cfg.patched_at).toLocaleString() + ")" : "") }),
+    ]));
+  }
   if (j.ok) {
     box.appendChild(el("p", { class: "muted small", text:
       "Janus " + (j.version || "") + " · " + j.sessions + " session(s), " + j.handles + " handle(s), " + j.video_rooms + " video room(s)" +

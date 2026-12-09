@@ -23,6 +23,7 @@ type Config struct {
 	JanusAdminURL    string
 	JanusAdminSecret string
 	JanusConcurrency int
+	JanusPatchConfig bool
 
 	PollInterval      time.Duration
 	JanusPollInterval time.Duration
@@ -58,6 +59,7 @@ func Load() (*Config, error) {
 		JanusAdminURL:    env("JANUS_ADMIN_URL", "ws://127.0.0.1:7188"),
 		JanusAdminSecret: env("JANUS_ADMIN_SECRET", "janusoverlord"),
 		JanusConcurrency: envInt("JANUS_CONCURRENCY", 16),
+		JanusPatchConfig: envBool("JANUS_PATCH_CONFIG", false),
 		PollInterval:     envDuration("POLL_INTERVAL", 5*time.Second),
 		HTTPTimeout:      envDuration("HTTP_TIMEOUT", 4*time.Second),
 		DataDir:          env("DATA_DIR", "/data"),
@@ -107,6 +109,7 @@ func (c *Config) Summary() map[string]any {
 		"janus_admin_url":     c.JanusAdminURL,
 		"janus_admin_secret":  mask(c.JanusAdminSecret),
 		"janus_concurrency":   c.JanusConcurrency,
+		"janus_patch_config":  c.JanusPatchConfig,
 		"poll_interval":       c.PollInterval.String(),
 		"janus_poll_interval": c.JanusPollInterval.String(),
 		"http_timeout":        c.HTTPTimeout.String(),

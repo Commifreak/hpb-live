@@ -92,6 +92,9 @@ type JanusSnapshot struct {
 	PolledAt time.Time `json:"polled_at"`
 	PollMs   int64     `json:"poll_ms"`
 
+	// Config describes the Admin API configuration inside the HPB container.
+	Config *JanusConfigStatus `json:"config,omitempty"`
+
 	Sessions   int `json:"sessions"`
 	Handles    int `json:"handles"`
 	VideoRooms int `json:"video_rooms"`

@@ -42,6 +42,9 @@ func New(root string) *FS { return &FS{root: root} }
 
 func (f *FS) path(p ...string) string { return filepath.Join(append([]string{f.root}, p...)...) }
 
+// ProcPath returns a path below the proc root, e.g. ProcPath("42", "root").
+func (f *FS) ProcPath(p ...string) string { return f.path(p...) }
+
 // Processes lists all visible processes.
 func (f *FS) Processes() ([]Process, error) {
 	entries, err := os.ReadDir(f.root)

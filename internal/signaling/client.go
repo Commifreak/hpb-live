@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/commifreak/hpb-live/internal/promparse"
@@ -132,6 +133,9 @@ func (c *Client) Fetch(ctx context.Context, withWelcome bool) (*Result, error) {
 		msg := r.Errors["stats"]
 		if msg == "" {
 			msg = r.Errors["metrics"]
+		}
+		if strings.Contains(msg, "connection refused") {
+			msg += " (if the HPB container was restarted or recreated, restart hpb-live too: it shares the HPB's network namespace)"
 		}
 		return r, fmt.Errorf("signaling server not reachable: %s", msg)
 	}
