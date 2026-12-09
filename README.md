@@ -185,8 +185,21 @@ location /live/ {
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_buffering off;                     # live view (Server-Sent Events)
     proxy_read_timeout 1h;
+
+    # Optional: only private networks
+    allow 127.0.0.1;
+    allow ::1;
+    allow 10.0.0.0/8;
+    allow 172.16.0.0/12;
+    allow 192.168.0.0/16;
+    allow fc00::/7;
+    deny  all;
 }
 ```
+
+The `allow` rules check `$remote_addr`. Behind another proxy or CDN that is the proxy's
+address (set up `real_ip_header`/`set_real_ip_from` first), and with Docker's userland
+proxy it can be the Docker gateway (172.x) for every client, which would let everyone in.
 
 Do not publish port 8090 to the internet without a proxy. Note that every container in the
 HPB's Docker network can reach port 8090, which is why the login is mandatory.
