@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"github.com/commifreak/hpb-live/internal/turntest"
 	"os"
 	"strconv"
 	"strings"
@@ -33,6 +34,10 @@ type Config struct {
 	JanusTURNType   string
 	JanusTURNSecret string
 	JanusTURNTTL    time.Duration
+
+	// STUN/TURN server test
+	TURNTestInterval time.Duration
+	TURNTestTargets  []turntest.Target
 
 	PollInterval      time.Duration
 	JanusPollInterval time.Duration
@@ -76,6 +81,7 @@ func Load() (*Config, error) {
 		JanusTURNType:    strings.ToLower(env("JANUS_TURN_TYPE", "udp")),
 		JanusTURNSecret:  os.Getenv("JANUS_TURN_SECRET"),
 		JanusTURNTTL:     envDuration("JANUS_TURN_TTL", 90*24*time.Hour),
+		TURNTestInterval: envDuration("TURN_TEST_INTERVAL", 15*time.Minute),
 		PollInterval:     envDuration("POLL_INTERVAL", 5*time.Second),
 		HTTPTimeout:      envDuration("HTTP_TIMEOUT", 4*time.Second),
 		DataDir:          env("DATA_DIR", "/data"),
@@ -96,6 +102,14 @@ func Load() (*Config, error) {
 	case "udp", "tcp", "tls":
 	default:
 		return nil, fmt.Errorf("JANUS_TURN_TYPE must be udp, tcp or tls")
+	}
+	if t, err := turntest.ParseTargets(os.Getenv("TURN_TEST_TARGETS")); err != nil {
+		return nil, err
+	} else {
+		c.TURNTestTargets = t
+	}
+	if c.TURNTestInterval > 0 && c.TURNTestInterval < time.Minute {
+		c.TURNTestInterval = time.Minute
 	}
 	if c.JanusTURNTTL < 24*time.Hour {
 		return nil, fmt.Errorf("JANUS_TURN_TTL must be at least 24h")
@@ -141,6 +155,8 @@ func (c *Config) Summary() map[string]any {
 		"janus_turn_type":     c.JanusTURNType,
 		"janus_turn_secret":   mask(c.JanusTURNSecret),
 		"janus_turn_ttl":      c.JanusTURNTTL.String(),
+		"turn_test_interval":  c.TURNTestInterval.String(),
+		"turn_test_targets":   c.TURNTestTargets,
 		"poll_interval":       c.PollInterval.String(),
 		"janus_poll_interval": c.JanusPollInterval.String(),
 		"http_timeout":        c.HTTPTimeout.String(),

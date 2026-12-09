@@ -6,6 +6,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -71,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/history", s.requireAPI(s.handleHistory))
 	mux.HandleFunc("GET /api/daily", s.requireAPI(s.handleDaily))
 	mux.HandleFunc("GET /api/debug", s.requireAPI(s.handleDebug))
+	mux.HandleFunc("POST /api/turntest", s.requireAPI(s.handleTURNTest))
 	if s.cfg.MetricsEnabled {
 		mux.HandleFunc("GET /metrics", s.handleMetrics)
 	}
@@ -312,4 +314,18 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		return nil
 	}
 	return err
+}
+
+// handleTURNTest runs the STUN/TURN server test now. The custom header keeps
+// cross-site forms from triggering it (they cannot set headers).
+func (s *Server) handleTURNTest(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-Requested-With") != "hpb-live" {
+		http.Error(w, "missing X-Requested-With header", http.StatusBadRequest)
+		return
+	}
+	res, err := s.col.RunTURNTest(r.Context())
+	if errors.Is(err, collector.ErrTURNTestRunning) {
+		w.WriteHeader(http.StatusConflict)
+	}
+	writeJSON(w, res)
 }

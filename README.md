@@ -24,6 +24,8 @@ It runs as a small sidecar container next to the HPB and shows, updated every 5 
 - **Warnings** for an unreachable signaling server or Janus, file descriptor usage above
   80 %, connections with high packet loss, failed ICE, UDP receive buffer drops
 - Optional **Prometheus** endpoint (off by default) and a **redacted debug bundle**
+- **STUN/TURN server test** over UDP, TCP and TLS: STUN binding, TURN allocation, relay round trip
+  and TLS certificate, every 15 minutes and on demand
 - Optional: enables the Janus Admin API and a **TURN server for Janus** in the HPB container
   (needed since AIO v15.2.0 with an external TURN server and no published media ports)
 
@@ -35,6 +37,10 @@ Single static Go binary, ~20 MB image, no external dependencies, no CDN.
 **Media streams** per participant, expanded to show every receiving connection:
 
 ![Media streams table with bitrate, loss, jitter, RTT, link quality and receivers](docs/screenshots/streams.png)
+
+**TURN server test** over UDP, TCP and TLS:
+
+![TURN server test with STUN binding, TURN allocation, relay round trip and TLS certificate per transport](docs/screenshots/turn.png)
 
 **Processes and file descriptors**, network and signaling details:
 
@@ -227,6 +233,32 @@ To check a call: in Firefox `about:webrtc` (or `chrome://webrtc-internals`) the 
 should list a `relay` candidate of Janus, and the TURN server logs allocations for the user
 `<expiry>:hpb-live-janus`.
 
+### 5. STUN/TURN server test
+
+hpb-live tests the TURN server from inside the HPB's network namespace, i.e. on the same
+path Janus uses, every `TURN_TEST_INTERVAL` (15 minutes) and when you click *Test now* in
+the *TURN server* section. For each target (by default UDP, TCP and TLS on the configured
+port; set `TURN_TEST_TARGETS=udp:3478,tcp:3478,tls:443` for other listeners) it checks:
+
+| Step | What it shows |
+|---|---|
+| Connect | TCP/TLS connection to the listener |
+| STUN binding | The server answers; shows this host's public address as the server sees it |
+| TURN allocation | Credentials derived from the secret are accepted; shows the relay address |
+| Relay round trip | A packet from a second socket of this host reaches the relay address and the answer comes back (as a client sending media to a relay candidate of Janus) |
+| TLS certificate | Version, name and expiry; whether browsers would trust it (`turns:`) |
+
+Server, port and secret are the same as for step 4 (`JANUS_TURN_SERVER`, `JANUS_TURN_PORT`,
+`JANUS_TURN_SECRET`, or `TURN_DOMAIN`, `TALK_PORT`, `TURN_SECRET` of the HPB container);
+the test does not need `JANUS_TURN=true`. Without a secret only STUN is tested. The test
+uses its own credentials (`<expiry>:hpb-live-test`, valid for one hour) and releases its
+allocations right away.
+
+The relay round trip sends from this host to the relay address. If the TURN server and the
+HPB are behind the same NAT router, it needs hairpin NAT and can fail although external
+clients work; the dashboard says so. Failed checks show up as warnings (for the transport
+Janus uses) or notes, an untrusted or soon expiring certificate as a warning.
+
 ## Configuration
 
 All settings are environment variables.
@@ -250,6 +282,8 @@ All settings are environment variables.
 | `JANUS_TURN_TYPE` | `udp` | `udp`, `tcp` or `tls` |
 | `JANUS_TURN_SECRET` | HPB's `TURN_SECRET` | Shared secret of the TURN server (coturn `static-auth-secret`) |
 | `JANUS_TURN_TTL` | `90d` | Validity of the generated TURN credentials (renewed 14 days before expiry) |
+| `TURN_TEST_INTERVAL` | `15m` | Interval of the STUN/TURN server test (step 5); `0` = only on demand |
+| `TURN_TEST_TARGETS` | `udp:<port>,tcp:<port>,tls:<port>` | Listeners to test, `transport:port` separated by commas |
 | `JANUS_POLL_INTERVAL` | `POLL_INTERVAL` | Poll interval of the Admin API (one request per connection) |
 | `JANUS_CONCURRENCY` | `16` | Parallel Admin API requests |
 | `SIGNALING_URL` | `http://127.0.0.1:8081` | Signaling server base URL |
@@ -288,6 +322,8 @@ All settings are environment variables.
 With `METRICS_ENABLED=true`, `/metrics` exports all dashboard values as `hpb_live_*` gauges,
 plus `hpb_live_up{source=...}` and per-process `hpb_live_process_fds`,
 `hpb_live_process_fd_limit`, `hpb_live_process_cpu_percent` and `hpb_live_process_rss_bytes`.
+The TURN test adds `hpb_live_turn_check_ok{transport,port}`, `hpb_live_turn_allocate_ms` and
+`hpb_live_turn_test_timestamp_seconds`.
 
 ## Troubleshooting
 
@@ -302,6 +338,9 @@ plus `hpb_live_up{source=...}` and per-process `hpb_live_process_fds`,
 | Signaling `connection refused` after an HPB restart | hpb-live still holds the old network namespace: restart hpb-live too |
 | “TURN server … written to janus.jcfg; Janus uses it only after a restart” | Expected after enabling `JANUS_TURN` or after an HPB update: restart, or set `JANUS_AUTO_RESTART=true` |
 | “janus.jcfg already configures a TURN server” | The TURN settings come from elsewhere (e.g. a mounted janus.jcfg); hpb-live does not change them |
+| TURN test: `401 Unauthorized` | The secret does not match the TURN server's `static-auth-secret` |
+| TURN test: STUN `no response (timeout)` on UDP | Firewall or no UDP listener on that port; TCP/TLS may still work |
+| TURN test: certificate “not trusted” | Browsers reject this `turns:` listener; Janus does not check certificates |
 | Janus has a TURN server, but calls still have no media | Check that the TURN server accepts the secret (TURN server log: `401`/`403` for user `…:hpb-live-janus`), that `JANUS_TURN_TYPE` matches a listener of the TURN server, and that the TURN server's relay ports are reachable from the clients |
 | `janus error 403: Unauthorized request` | `JANUS_ADMIN_SECRET` does not match `admin_secret` in the image's `janus.jcfg` |
 | “HPB processes not visible” | `pid: "service:hpb"` missing |

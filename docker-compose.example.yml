@@ -48,6 +48,9 @@ services:
       # - JANUS_TURN_TYPE=udp      # udp, tcp or tls
       # Restart Janus (not the container) after config changes while no call is active.
       # - JANUS_AUTO_RESTART=true
+      # STUN/TURN server test (dashboard section "TURN server"), runs every 15 minutes.
+      # - TURN_TEST_TARGETS=udp:3478,tcp:3478,tls:443
+      # - TURN_TEST_INTERVAL=15m
       # - METRICS_ENABLED=true   # Prometheus endpoint at /metrics (off by default)
       # - DEBUG=true             # verbose log output
     volumes:

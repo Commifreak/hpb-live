@@ -18,6 +18,7 @@ type Snapshot struct {
 	System    SystemSnapshot    `json:"system"`
 	Alerts    []Alert           `json:"alerts"`
 	Metrics   Metrics           `json:"metrics"`
+	TURNTest  *TURNTestSnapshot `json:"turn_test,omitempty"`
 }
 
 // Alert is a highlighted problem in the UI.
