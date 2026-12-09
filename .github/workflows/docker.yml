@@ -30,14 +30,32 @@ jobs:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
+      - name: Version
+        id: version
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/v*) v="${GITHUB_REF_NAME#v}" ;;
+            refs/pull/*)  v="pr-${{ github.event.pull_request.number }}-${GITHUB_SHA::7}" ;;
+            *)            v="edge-${GITHUB_SHA::7}" ;;
+          esac
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      # Tags:
+      #   :edge                      every push to main
+      #   :latest, :X.Y.Z, :X.Y, :X  release tags vX.Y.Z (no :latest for pre-releases such as v1.2.0-rc1)
+      #   :sha-<short>               every build, for pinning
       - uses: docker/metadata-action@v5
         id: meta
         with:
           images: ghcr.io/${{ github.repository }}
+          flavor: |
+            latest=false
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=edge,branch=main
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}
+            type=ref,event=tag
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
             type=sha,format=short
             type=ref,event=pr
       - uses: docker/login-action@v3
@@ -54,6 +72,6 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            VERSION=${{ steps.meta.outputs.version }}
+            VERSION=${{ steps.version.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

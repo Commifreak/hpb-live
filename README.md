@@ -4,6 +4,8 @@ A live dashboard for the **Nextcloud Talk High Performance Backend** as shipped 
 Nextcloud AIO Talk container (`ghcr.io/nextcloud-releases/aio-talk`): signaling server,
 Janus WebRTC gateway, eturnal (TURN) and NATS.
 
+![hpb-live dashboard: alerts, participant and bitrate tiles, history charts](docs/screenshots/dashboard-light.png)
+
 It runs as a small sidecar container next to the HPB and shows, updated every 5 seconds:
 
 - **Participants**: signaling sessions, sessions in a call, active calls, per conversation
@@ -24,6 +26,26 @@ It runs as a small sidecar container next to the HPB and shows, updated every 5 
 - Optional **Prometheus** endpoint (off by default) and a **redacted debug bundle**
 
 Single static Go binary, ~20 MB image, no external dependencies, no CDN.
+
+<details>
+<summary>More screenshots</summary>
+
+**Media streams** per participant, expanded to show every receiving connection:
+
+![Media streams table with bitrate, loss, jitter, RTT, link quality and receivers](docs/screenshots/streams.png)
+
+**Processes and file descriptors**, network and signaling details:
+
+![Process table with CPU, memory and file descriptors against their limit](docs/screenshots/processes.png)
+
+**Dark mode** (follows the system setting, or switch with *Theme*):
+
+![Dashboard in dark mode](docs/screenshots/dashboard-dark.png)
+
+The screenshots come from a test setup with simulated clients (addresses from the documentation
+range 192.0.2.0/24). They are regenerated with [`docs/screenshots/capture.js`](docs/screenshots/capture.js).
+
+</details>
 
 ## How it works
 
@@ -235,5 +257,27 @@ go test ./...
 docker build -t hpb-live .
 ```
 
-Images for `linux/amd64` and `linux/arm64` are built by GitHub Actions and published to
-`ghcr.io/commifreak/hpb-live` (`latest` from `main`, version tags from `v*` tags).
+### Images and tags
+
+GitHub Actions builds images for `linux/amd64` and `linux/arm64` and publishes them to
+`ghcr.io/commifreak/hpb-live`:
+
+| Tag | Follows |
+|---|---|
+| `latest` | the newest release (a `vX.Y.Z` tag; pre-releases such as `v1.2.0-rc1` excluded) |
+| `X.Y.Z`, `X.Y`, `X` | the matching release (`X` only from 1.0 on) |
+| `edge` | every commit on `main`: newest changes, may break |
+| `sha-<commit>` | one exact build, for pinning |
+
+Use `latest` (or a version) in production and `edge` to try changes before a release. The
+dashboard shows the running version in the top bar (`edge-<commit>` for edge builds).
+
+A release is a tag:
+
+```bash
+git tag v1.0.0
+```
+
+```bash
+git push origin v1.0.0
+```
