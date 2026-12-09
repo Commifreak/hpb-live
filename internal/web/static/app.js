@@ -503,6 +503,7 @@ function stepCell(step, emptyText) {
   if (step.ok) {
     parts.push(el("span", { class: "badge good", text: fmtMs(step.ms) }));
     if (step.addr) parts.push(el("div", { class: "mono small", text: step.addr, title: step.note || "" }));
+    if (step.hint) parts.push(el("div", { class: "muted small", text: step.hint, title: step.note || "" }));
   } else {
     parts.push(el("span", { class: "badge crit", text: "failed" }));
     parts.push(el("div", { class: "small", text: step.error }));

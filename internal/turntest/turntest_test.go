@@ -155,3 +155,20 @@ func selfSigned(t *testing.T) tls.Certificate {
 }
 
 func itoa(i int) string { return big.NewInt(int64(i)).String() }
+
+func TestMappedHint(t *testing.T) {
+	cases := map[string]string{
+		"10.1.2.3":     "private address",
+		"192.168.1.20": "private address",
+		"100.70.0.1":   "carrier-grade NAT",
+		"127.0.0.1":    "loopback",
+		"192.0.2.10":   "",
+		"203.0.113.5":  "",
+	}
+	for ip, want := range cases {
+		got := mappedHint(&net.UDPAddr{IP: net.ParseIP(ip), Port: 3478})
+		if want == "" && got != "" || want != "" && !strings.Contains(got, want) {
+			t.Errorf("%s: %q, want %q", ip, got, want)
+		}
+	}
+}

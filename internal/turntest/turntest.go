@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -70,6 +71,7 @@ type Step struct {
 	Addr  string  `json:"addr,omitempty"`
 	Error string  `json:"error,omitempty"`
 	Note  string  `json:"note,omitempty"`
+	Hint  string  `json:"hint,omitempty"` // short remark shown next to a passed step
 }
 
 // TLSInfo describes the server certificate of a TLS listener.
@@ -226,7 +228,7 @@ func runCheck(ctx context.Context, cfg Config, ip net.IP, udpPort int, t Target)
 		c.STUN = &Step{Error: errString(err)}
 		return c
 	}
-	c.STUN = &Step{OK: true, Ms: ms(time.Since(t0)), Addr: mapped.String(), Note: "this host's address as seen by the server"}
+	c.STUN = &Step{OK: true, Ms: ms(time.Since(t0)), Addr: mapped.String(), Note: "this host's address as seen by the server", Hint: mappedHint(mapped)}
 	if cfg.Secret == "" {
 		c.OK = true
 		c.Allocate = &Step{Note: "skipped: no TURN secret configured"}
@@ -297,12 +299,39 @@ func relayRoundTrip(ctx context.Context, cfg Config, ip net.IP, udpPort int, rel
 	if ra, ok := relayAddr.(*net.UDPAddr); ok && !ra.IP.Equal(ip) {
 		lan := &net.UDPAddr{IP: ip, Port: ra.Port}
 		if s2 := roundTrip(cfg, peer, relay, lan, time.Now()); s2.OK {
+			s2.Hint = "via the TURN server's own address; the public relay address needs hairpin NAT from here"
 			s2.Note = fmt.Sprintf("relay forwarded in both directions through the TURN server's own address %s; its public relay address %s is not reachable from this host (no hairpin NAT). External clients use the public address; clients in this network reach Janus through the TURN server's own address, unless the TURN server denies private peers (coturn denied-peer-ip).", lan, ra)
 			return s2
 		}
 	}
 	return step
 }
+
+// mappedHint explains a STUN result that is not a public address: the TURN
+// server sees this host directly, so it reports the local address instead of
+// the router's public one. Janus's relay candidates are unaffected.
+func mappedHint(a net.Addr) string {
+	ua, ok := a.(*net.UDPAddr)
+	if !ok {
+		return ""
+	}
+	ip, ok := netip.AddrFromSlice(ua.IP)
+	if !ok {
+		return ""
+	}
+	ip = ip.Unmap()
+	switch {
+	case ip.IsPrivate():
+		return "private address: the TURN server is in the same network, no NAT in between (external clients see your router's public address)"
+	case ip.Is4() && cgnat.Contains(ip):
+		return "shared address (carrier-grade NAT, 100.64.0.0/10): the TURN server is reached inside the provider's network"
+	case ip.IsLoopback():
+		return "loopback address: the TURN server runs on this host"
+	}
+	return ""
+}
+
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
 
 // roundTrip sends a packet from peer to target, expects it on the relay
 // allocation and sends an answer back through the relay.
