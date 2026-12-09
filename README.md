@@ -271,6 +271,7 @@ All settings are environment variables.
 | `LISTEN` | `:8090` | Listen address |
 | `TZ` | `UTC` | Time zone (used for daily peaks) |
 | `POLL_INTERVAL` | `5s` | Poll interval of signaling server and `/proc` |
+| `HTTP_TIMEOUT` | `4s` | Timeout of requests to the signaling server |
 | `JANUS_ENABLED` | `true` | Use the Janus Admin API |
 | `JANUS_ADMIN_URL` | `ws://127.0.0.1:7188` | Janus Admin API WebSocket URL |
 | `JANUS_ADMIN_SECRET` | `janusoverlord` | Admin secret (Janus default from the image's `janus.jcfg`) |
@@ -297,6 +298,7 @@ All settings are environment variables.
 | `LOSS_WARN_PERCENT` | `5` | Warn when the average packet loss exceeds this |
 | `NET_INTERFACES` | all except `lo` | Comma-separated interfaces counted as HPB traffic |
 | `DEBUG` | `false` | Verbose logging |
+| `PROC_ROOT` | `/proc` | Path of the proc file system (for tests) |
 
 ## Privacy
 

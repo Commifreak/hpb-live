@@ -1,6 +1,5 @@
 # Example: Nextcloud AIO Talk (HPB) with hpb-live as a sidecar.
-# The Janus Admin API is enabled by hpb-live (JANUS_PATCH_CONFIG=true, see README,
-# step 1). After the first start, restart once: docker restart nextcloud-hpb hpb-live
+# All hpb-live options are listed below with their defaults; see the README for details.
 services:
   hpb:
     image: ghcr.io/nextcloud-releases/aio-talk:latest
@@ -31,28 +30,70 @@ services:
     # /proc then shows the HPB processes (CPU, memory, file descriptors).
     network_mode: "service:hpb"
     pid: "service:hpb"
-    user: "1000:1000"
+    user: "1000:1000"   # same UID as the HPB processes (file descriptors, config patching)
     depends_on:
       - hpb
     environment:
+      # --- Login -------------------------------------------------------------
       - AUTH_USERNAME=admin
-      - AUTH_PASSWORD=change-me-too
+      - AUTH_PASSWORD=change-me-too          # required unless AUTH_DISABLED=true
+      # - AUTH_DISABLED=false
       - TZ=Europe/Berlin
-      # Enable the Janus Admin API (localhost only) in the HPB container's config.
-      # hpb-live never restarts the HPB; the dashboard shows when a restart is pending.
+
+      # --- Janus Admin API (README step 1) ------------------------------------
+      # Enable the Admin API (localhost only) in the HPB's Janus config. Janus
+      # reads it at start: restart once (docker restart nextcloud-hpb hpb-live)
+      # or set JANUS_AUTO_RESTART=true.
       - JANUS_PATCH_CONFIG=true
-      # Let Janus get relay candidates from your TURN server (needed with an external
-      # TURN server and no published HPB media ports, see README step 4). Server, port
-      # and secret default to TURN_DOMAIN, TALK_PORT and TURN_SECRET of the HPB.
-      # - JANUS_TURN=true
-      # - JANUS_TURN_TYPE=udp      # udp, tcp or tls
-      # Restart Janus (not the container) after config changes while no call is active.
+      # - JANUS_ENABLED=true                 # false: no per-stream statistics
+      # - JANUS_ADMIN_URL=ws://127.0.0.1:7188
+      # - JANUS_ADMIN_SECRET=janusoverlord   # admin_secret of the image's janus.jcfg
+      # - JANUS_POLL_INTERVAL=5s             # default: POLL_INTERVAL
+      # - JANUS_CONCURRENCY=16               # parallel handle_info requests
+
+      # Restart Janus (not the container) after a config change, only while no
+      # call is active and at most once in 10 minutes.
       # - JANUS_AUTO_RESTART=true
-      # STUN/TURN server test (dashboard section "TURN server"), runs every 15 minutes.
+
+      # --- TURN for Janus (README step 4) -------------------------------------
+      # Needed with an external TURN server (e.g. coturn) and no published HPB
+      # media ports since AIO v15.2.0. Server, port and secret default to
+      # TURN_DOMAIN, TALK_PORT and TURN_SECRET of the HPB container.
+      # - JANUS_TURN=true
+      # - JANUS_TURN_SERVER=turn.example.com
+      # - JANUS_TURN_PORT=3478
+      # - JANUS_TURN_TYPE=udp                # udp, tcp or tls
+      # - JANUS_TURN_SECRET=change-me        # TURN server's shared secret (coturn static-auth-secret)
+      # - JANUS_TURN_TTL=90d                 # validity of the generated credentials
+
+      # --- STUN/TURN server test (README step 5) -------------------------------
+      # Uses the TURN server and secret from above. Default targets: udp, tcp and
+      # tls on the configured port.
+      # - TURN_TEST_INTERVAL=15m             # 0 = only on demand ("Test now")
       # - TURN_TEST_TARGETS=udp:3478,tcp:3478,tls:443
-      # - TURN_TEST_INTERVAL=15m
-      # - METRICS_ENABLED=true   # Prometheus endpoint at /metrics (off by default)
-      # - DEBUG=true             # verbose log output
+
+      # --- Warnings -----------------------------------------------------------
+      # - FD_WARN_PERCENT=80                 # open file descriptors vs. limit
+      # - LOSS_WARN_PERCENT=5                # average packet loss
+
+      # --- History (SQLite in /data) ------------------------------------------
+      # - RETENTION_RAW=48h                  # every poll
+      # - RETENTION_MINUTE=30d               # minute averages
+      # - RETENTION_HOUR=365d                # hour averages (daily peaks are kept)
+
+      # --- Prometheus -----------------------------------------------------------
+      # - METRICS_ENABLED=true               # /metrics, off by default
+      # - METRICS_TOKEN=change-me            # bearer token; otherwise the dashboard login applies
+
+      # --- Advanced -------------------------------------------------------------
+      # - POLL_INTERVAL=5s
+      # - HTTP_TIMEOUT=4s
+      # - LISTEN=:8090
+      # - SIGNALING_URL=http://127.0.0.1:8081
+      # - NET_INTERFACES=eth0                # default: all interfaces except lo
+      # - DATA_DIR=/data
+      # - PROC_ROOT=/proc
+      # - DEBUG=true                         # verbose log output
     volumes:
       - hpb-live-data:/data
 
