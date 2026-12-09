@@ -281,42 +281,61 @@ func relayRoundTrip(ctx context.Context, cfg Config, ip net.IP, udpPort int, rel
 		return &Step{Error: "create permission: " + errString(err)}
 	}
 
+	relayAddr := relay.LocalAddr()
+	step := roundTrip(cfg, peer, relay, relayAddr, t0)
+	if step.OK {
+		step.Note = "relay forwarded in both directions"
+		return step
+	}
+	step.Note = hairpinNote
+
+	// The TURN server announces a public relay address (coturn external-ip,
+	// eturnal relay_ipv4_addr) but its relay sockets listen on the address
+	// this host reaches it on, e.g. in the same LAN behind a router without
+	// hairpin NAT. Clients in that LAN use this path (peer-reflexive
+	// candidates), external clients the public address.
+	if ra, ok := relayAddr.(*net.UDPAddr); ok && !ra.IP.Equal(ip) {
+		lan := &net.UDPAddr{IP: ip, Port: ra.Port}
+		if s2 := roundTrip(cfg, peer, relay, lan, time.Now()); s2.OK {
+			s2.Note = fmt.Sprintf("relay forwarded in both directions through the TURN server's own address %s; its public relay address %s is not reachable from this host (no hairpin NAT). External clients use the public address; clients in this network reach Janus through the TURN server's own address, unless the TURN server denies private peers (coturn denied-peer-ip).", lan, ra)
+			return s2
+		}
+	}
+	return step
+}
+
+// roundTrip sends a packet from peer to target, expects it on the relay
+// allocation and sends an answer back through the relay.
+func roundTrip(cfg Config, peer, relay net.PacketConn, target net.Addr, t0 time.Time) *Step {
 	token := make([]byte, 8)
 	_, _ = rand.Read(token)
 	ping := []byte("hpb-live ping " + hex.EncodeToString(token))
-	relayAddr := relay.LocalAddr()
 
 	var from net.Addr
-	inbound := func() error {
-		buf := make([]byte, 1500)
-		deadline := time.Now().Add(cfg.Timeout)
-		_ = relay.SetReadDeadline(deadline)
-		for time.Now().Before(deadline) {
-			_, _ = peer.WriteTo(ping, relayAddr)
-			_ = relay.SetReadDeadline(time.Now().Add(400 * time.Millisecond))
-			n, a, err := relay.ReadFrom(buf)
-			if err == nil && string(buf[:n]) == string(ping) {
-				from = a
-				return nil
-			}
+	buf := make([]byte, 1500)
+	deadline := time.Now().Add(cfg.Timeout)
+	for time.Now().Before(deadline) && from == nil {
+		_, _ = peer.WriteTo(ping, target)
+		_ = relay.SetReadDeadline(time.Now().Add(400 * time.Millisecond))
+		n, a, err := relay.ReadFrom(buf)
+		if err == nil && string(buf[:n]) == string(ping) {
+			from = a
 		}
-		return errTimeout
 	}
-	if err := inbound(); err != nil {
-		return &Step{Error: "packet to the relay address did not arrive", Note: hairpinNote}
+	if from == nil {
+		return &Step{Error: "packet to the relay address did not arrive"}
 	}
 	pong := append([]byte("pong "), token...)
-	deadline := time.Now().Add(cfg.Timeout)
-	buf := make([]byte, 1500)
+	deadline = time.Now().Add(cfg.Timeout)
 	for time.Now().Before(deadline) {
 		_, _ = relay.WriteTo(pong, from)
 		_ = peer.SetReadDeadline(time.Now().Add(400 * time.Millisecond))
 		n, _, err := peer.ReadFrom(buf)
 		if err == nil && string(buf[:n]) == string(pong) {
-			return &Step{OK: true, Ms: ms(time.Since(t0)), Addr: from.String(), Note: "relay forwarded in both directions"}
+			return &Step{OK: true, Ms: ms(time.Since(t0)), Addr: target.String()}
 		}
 	}
-	return &Step{Error: "relay received the packet, but the answer did not come back", Note: hairpinNote}
+	return &Step{Error: "relay received the packet, but the answer did not come back"}
 }
 
 const hairpinNote = "This check sends from this host to the relay address. If the TURN server and the HPB are behind the same NAT router, it needs hairpin NAT and can fail although external clients work."
