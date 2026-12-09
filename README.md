@@ -165,6 +165,23 @@ example after an image update), because it lives in the HPB's namespaces. If you
 recreate the HPB container on its own, run `docker compose up -d --force-recreate hpb-live`
 afterwards.
 
+**Restarting the HPB stops hpb-live.** hpb-live shares the HPB's PID namespace, so the
+kernel kills it when the HPB's init process exits (exit code 137; some Docker versions show
+127). Docker's restart policy then tries to start it once, usually while the HPB is still
+down, which fails ("cannot join network namespace of a non running container"), and Docker
+does not try again. Restart both together, or start hpb-live afterwards:
+
+```sh
+docker restart nextcloud-hpb hpb-live   # or, after the HPB is up again: docker start hpb-live
+```
+
+If something else restarts the HPB (e.g. a nightly job), a cron entry on the host brings
+hpb-live back within a minute:
+
+```sh
+* * * * * docker inspect -f '{{.State.Running}}' hpb-live | grep -q true || docker start hpb-live >/dev/null 2>&1
+```
+
 ### 3. Reverse proxy (e.g. Nginx Proxy Manager)
 
 The dashboard listens on port `8090` **inside the HPB container's network namespace**, so it
@@ -376,6 +393,7 @@ The TURN test adds `hpb_live_turn_check_ok{transport,port}`, `hpb_live_turn_allo
 | “cannot read/write janus.transport.websockets.jcfg … permission denied” or “cannot read the HPB container's environment” | hpb-live does not run with the UID **and** GID of the HPB processes: use the `user:` value from the message (AIO talk: `"1000:122"`) |
 | “… read-only file system” | The file is mounted (option B); edit the mounted file, or remove the mount to use option A |
 | Signaling `connection refused` after an HPB restart | hpb-live still holds the old network namespace: restart hpb-live too |
+| hpb-live exited (137 or 127) after an HPB restart | Expected, Docker does not restart it while the HPB is down: `docker start hpb-live`, see step 2 |
 | “TURN server … written to janus.jcfg; Janus uses it only after a restart” | Expected after enabling `JANUS_TURN` or after an HPB update: restart, or set `JANUS_AUTO_RESTART=true` |
 | “janus.jcfg already configures a TURN server” | The TURN settings come from elsewhere (e.g. a mounted janus.jcfg); hpb-live does not change them |
 | TURN test: `401 Unauthorized` | The secret does not match the TURN server's `static-auth-secret` |
