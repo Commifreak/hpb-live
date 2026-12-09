@@ -90,10 +90,20 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// redirect sends a 303 with a relative Location header. http.Redirect would
+// turn "login" into "/login", which escapes the sub-path when hpb-live runs
+// behind a reverse proxy under e.g. /live/; browsers resolve the relative
+// target against the URL they requested.
+func redirect(w http.ResponseWriter, target string) {
+	w.Header().Set("Location", target)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusSeeOther)
+}
+
 func (s *Server) requirePage(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.auth.authorized(r) {
-			http.Redirect(w, r, "login", http.StatusSeeOther)
+			redirect(w, "login")
 			return
 		}
 		h(w, r)
@@ -123,7 +133,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	if s.auth.disabled || s.auth.validCookie(r) {
-		http.Redirect(w, r, "./", http.StatusSeeOther)
+		redirect(w, "./")
 		return
 	}
 	s.renderLogin(w, "")
@@ -137,7 +147,7 @@ func (s *Server) renderLogin(w http.ResponseWriter, msg string) {
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if s.auth.disabled {
-		http.Redirect(w, r, "./", http.StatusSeeOther)
+		redirect(w, "./")
 		return
 	}
 	s.auth.throttle()
@@ -156,12 +166,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auth.recordSuccess()
 	http.SetCookie(w, s.auth.newCookie(r))
-	http.Redirect(w, r, "./", http.StatusSeeOther)
+	redirect(w, "./")
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: isHTTPS(r), SameSite: http.SameSiteStrictMode})
-	http.Redirect(w, r, "login", http.StatusSeeOther)
+	redirect(w, "login")
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
