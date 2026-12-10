@@ -777,15 +777,32 @@ const DAILY = [
   ["janus_loss_pct", "Loss", "pct"], ["cpu_hpb_pct", "CPU (HPB)", "pct"], ["fd_hpb_total", "FDs", "count"], ["fd_max_pct", "FD % of limit", "pct"],
 ];
 
+// dailyCell shows a daily peak; the time of the peak is in the tooltip, and
+// visible for metrics whose peak is a 1-minute average (packet loss).
+function dailyCell(r, key, fmt, isAvg) {
+  const v = r.values[key];
+  const at = (r.at || {})[key];
+  if (!isNum(v) || v <= 0 || !at) return td(fmt(v), "r");
+  const title = (isAvg ? "highest 1-minute average, " : "peak ") + "at " + at;
+  return el("td", { class: "r", title: title }, [fmt(v), isAvg ? el("span", { class: "muted small", text: " " + at }) : null]);
+}
+
 async function loadDaily() {
   const box = document.getElementById("daily");
   try {
     const res = await fetch("api/daily?days=31&keys=" + DAILY.map((d) => d[0]).join(","), { credentials: "same-origin" });
     if (!res.ok) throw new Error("HTTP " + res.status);
     const rows = await res.json();
+    const avg = new Set(rows.length ? rows[0].avg || [] : []);
+    const headers = DAILY.map((d) => ({
+      t: d[1], r: 1,
+      title: avg.has(d[0])
+        ? "Highest 1-minute average of the day and the minute it happened (a few seconds of loss, e.g. while a client reconnects, do not count as the whole minute)"
+        : "Highest 5-second value of the day; hover a value for the time",
+    }));
     box.textContent = "";
-    box.appendChild(table(["Day"].concat(DAILY.map((d) => ({ t: d[1], r: 1 }))), rows.map((r) => el("tr", null,
-      [td(r.day, "num")].concat(DAILY.map((d) => td(FORMATS[d[2]].fmt(r.values[d[0]]), "r"))))), "No data yet"));
+    box.appendChild(table([{ t: "Day" }].concat(headers), rows.map((r) => el("tr", null,
+      [td(r.day, "num")].concat(DAILY.map((d) => dailyCell(r, d[0], FORMATS[d[2]].fmt, avg.has(d[0])))))), "No data yet"));
   } catch (e) {
     box.textContent = "Daily peaks unavailable: " + e.message;
   }

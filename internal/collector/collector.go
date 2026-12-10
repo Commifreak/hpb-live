@@ -240,6 +240,11 @@ func (c *Collector) Unsubscribe(ch chan *Snapshot) {
 	c.mu.Unlock()
 }
 
+// DailyAverageKeys are the metrics whose daily peak is the highest 1-minute
+// average rather than the highest 5-second sample: a loss percentage over a
+// few seconds (a client reconnecting, a stream starting) says little about a day.
+var DailyAverageKeys = []string{"janus_loss_pct"}
+
 // MetricKeys lists all persisted metrics in a stable order.
 var MetricKeys = []string{
 	"rooms", "sessions", "call_sessions", "call_rooms",

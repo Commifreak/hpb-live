@@ -8,7 +8,12 @@
 //	raw     one row per poll (default every 5 s), kept RETENTION_RAW
 //	minute  avg/max per minute, kept RETENTION_MINUTE
 //	hour    avg/max per hour, kept RETENTION_HOUR
-//	daily   max per day, kept forever
+//	daily   peak per day and the minute it happened, kept forever
+//
+// A daily peak is the highest 5-second sample of the day, except for metrics
+// opened with DailyFromAverage: for those it is the highest 1-minute average,
+// so that a single short spike (e.g. packet loss while a client reconnects)
+// does not stand for the whole day.
 package store
 
 import (
@@ -34,10 +39,25 @@ type Store struct {
 
 	retRaw, retMinute, retHour time.Duration
 	lastMinute, lastHour       int64
+
+	dailyAvg map[string]bool
+}
+
+// Option configures a Store.
+type Option func(*Store)
+
+// DailyFromAverage makes the daily peak of keys the highest 1-minute average
+// instead of the highest single sample.
+func DailyFromAverage(keys ...string) Option {
+	return func(s *Store) {
+		for _, k := range keys {
+			s.dailyAvg[k] = true
+		}
+	}
 }
 
 // Open opens (or creates) the database in dir.
-func Open(dir string, keys []string, retRaw, retMinute, retHour time.Duration) (*Store, error) {
+func Open(dir string, keys []string, retRaw, retMinute, retHour time.Duration, opts ...Option) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("create data dir: %w", err)
 	}
@@ -47,7 +67,10 @@ func Open(dir string, keys []string, retRaw, retMinute, retHour time.Duration) (
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db, keys: keys, retRaw: retRaw, retMinute: retMinute, retHour: retHour}
+	s := &Store{db: db, keys: keys, retRaw: retRaw, retMinute: retMinute, retHour: retHour, dailyAvg: map[string]bool{}}
+	for _, o := range opts {
+		o(s)
+	}
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
@@ -77,8 +100,9 @@ func (s *Store) migrate() error {
 		want["raw"] = append(want["raw"], k)
 		want["minute"] = append(want["minute"], k+"_avg", k+"_max")
 		want["hour"] = append(want["hour"], k+"_avg", k+"_max")
-		want["daily"] = append(want["daily"], k+"_max")
+		want["daily"] = append(want["daily"], k+"_max", k+"_at")
 	}
+	added := false
 	for table, cols := range want {
 		have, err := s.columns(table)
 		if err != nil {
@@ -86,13 +110,60 @@ func (s *Store) migrate() error {
 		}
 		for _, c := range cols {
 			if !have[c] {
-				if _, err := s.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN "%s" REAL`, table, c)); err != nil {
+				typ := "REAL"
+				if strings.HasSuffix(c, "_at") {
+					typ = "INTEGER"
+				}
+				if _, err := s.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN "%s" %s`, table, c, typ)); err != nil {
 					return err
+				}
+				if table == "daily" {
+					added = true
 				}
 			}
 		}
 	}
+	// The daily peak rules changed (1-minute averages for some metrics, the time
+	// of the peak): recompute every day the minute table still covers. The
+	// version is stored so that this runs once and not on every start.
+	const dailyVersion = "2"
+	var v string
+	_ = s.db.QueryRow(`SELECT value FROM meta WHERE key = 'daily_version'`).Scan(&v)
+	if added || v != dailyVersion {
+		if err := s.recomputeDaily(); err != nil {
+			return fmt.Errorf("recompute daily peaks: %w", err)
+		}
+		if _, err := s.db.Exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('daily_version', ?)`, dailyVersion); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// recomputeDaily rebuilds the daily peaks of every day in the minute table.
+func (s *Store) recomputeDaily() error {
+	var first, last sql.NullInt64
+	if err := s.db.QueryRow(`SELECT MIN(ts), MAX(ts) FROM minute`).Scan(&first, &last); err != nil {
+		return err
+	}
+	if !first.Valid {
+		return nil
+	}
+	end := time.Unix(last.Int64, 0)
+	for d := time.Unix(first.Int64, 0); ; d = d.AddDate(0, 0, 1) {
+		day := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.Local)
+		if day.After(end) {
+			return nil
+		}
+		// Retention has already removed the first minutes of the oldest day:
+		// recomputing it would replace its peak with that of the rest.
+		if s.retMinute > 0 && day.Before(time.Now().Add(-s.retMinute)) {
+			continue
+		}
+		if err := s.updateDay(day); err != nil {
+			return err
+		}
+	}
 }
 
 func (s *Store) columns(table string) (map[string]bool, error) {
@@ -235,26 +306,38 @@ func (s *Store) aggregate(src, dst string, step, until int64, fromAgg bool) erro
 	return err
 }
 
-// updateDaily recomputes today's (and yesterday's, around midnight) maxima
+// updateDaily recomputes today's (and yesterday's, around midnight) peaks
 // from the minute table. Days are in the container's local time zone (TZ).
 func (s *Store) updateDaily(now time.Time) error {
 	for _, day := range []time.Time{now.AddDate(0, 0, -1), now} {
-		start := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, now.Location())
-		end := start.AddDate(0, 0, 1)
-		sel := make([]string, 0, len(s.keys))
-		cols := make([]string, 0, len(s.keys))
-		for _, k := range s.keys {
-			sel = append(sel, fmt.Sprintf(`MAX("%s_max")`, k))
-			cols = append(cols, `"`+k+`_max"`)
-		}
-		q := fmt.Sprintf(`INSERT OR REPLACE INTO daily (day, %s)
-			SELECT ?, %s FROM minute WHERE ts >= ? AND ts < ? HAVING COUNT(*) > 0`,
-			strings.Join(cols, ","), strings.Join(sel, ","))
-		if _, err := s.db.Exec(q, start.Format("2006-01-02"), start.Unix(), end.Unix()); err != nil {
+		if err := s.updateDay(time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, now.Location())); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// updateDay stores the peak of every metric on the day starting at start, and
+// the minute it happened (the first one if the peak was reached repeatedly).
+func (s *Store) updateDay(start time.Time) error {
+	end := start.AddDate(0, 0, 1)
+	sel := make([]string, 0, len(s.keys)*2)
+	cols := make([]string, 0, len(s.keys)*2)
+	for _, k := range s.keys {
+		src := `"` + k + `_max"`
+		if s.dailyAvg[k] {
+			src = `"` + k + `_avg"`
+		}
+		sel = append(sel,
+			fmt.Sprintf(`(SELECT MAX(%s) FROM minute WHERE ts >= ?1 AND ts < ?2)`, src),
+			fmt.Sprintf(`(SELECT ts FROM minute WHERE ts >= ?1 AND ts < ?2 AND %[1]s IS NOT NULL ORDER BY %[1]s DESC, ts LIMIT 1)`, src))
+		cols = append(cols, `"`+k+`_max"`, `"`+k+`_at"`)
+	}
+	q := fmt.Sprintf(`INSERT OR REPLACE INTO daily (day, %s)
+		SELECT ?3, %s WHERE EXISTS (SELECT 1 FROM minute WHERE ts >= ?1 AND ts < ?2)`,
+		strings.Join(cols, ","), strings.Join(sel, ","))
+	_, err := s.db.Exec(q, start.Unix(), end.Unix(), start.Format("2006-01-02"))
+	return err
 }
 
 // Series is a time series answer for the UI.
@@ -347,6 +430,8 @@ func nf(v sql.NullFloat64) *float64 {
 type DailyRow struct {
 	Day    string              `json:"day"`
 	Values map[string]*float64 `json:"values"`
+	At     map[string]string   `json:"at"`  // key -> time of the peak ("15:04", local time)
+	Avg    []string            `json:"avg"` // keys whose peak is the highest 1-minute average
 }
 
 // Daily returns daily maxima for the most recent `days` days.
@@ -364,9 +449,16 @@ func (s *Store) Daily(keys []string, days int) ([]DailyRow, error) {
 	if len(use) == 0 {
 		return nil, fmt.Errorf("no valid keys")
 	}
-	sel := make([]string, len(use))
-	for i, k := range use {
-		sel[i] = `"` + k + `_max"`
+	sel := make([]string, 0, len(use)*2)
+	var avg []string
+	for _, k := range use {
+		sel = append(sel, `"`+k+`_max"`, `"`+k+`_at"`)
+		if s.dailyAvg[k] {
+			avg = append(avg, k)
+		}
+	}
+	if avg == nil {
+		avg = []string{}
 	}
 	rows, err := s.db.Query(fmt.Sprintf(`SELECT day, %s FROM daily ORDER BY day DESC LIMIT ?`, strings.Join(sel, ",")), days)
 	if err != nil {
@@ -375,19 +467,24 @@ func (s *Store) Daily(keys []string, days int) ([]DailyRow, error) {
 	defer rows.Close()
 	out := []DailyRow{}
 	vals := make([]sql.NullFloat64, len(use))
-	dest := make([]any, 1+len(use))
+	ats := make([]sql.NullInt64, len(use))
+	dest := make([]any, 1+2*len(use))
 	var day string
 	dest[0] = &day
 	for i := range vals {
-		dest[i+1] = &vals[i]
+		dest[1+2*i] = &vals[i]
+		dest[2+2*i] = &ats[i]
 	}
 	for rows.Next() {
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
-		r := DailyRow{Day: day, Values: map[string]*float64{}}
+		r := DailyRow{Day: day, Values: map[string]*float64{}, At: map[string]string{}, Avg: avg}
 		for i, k := range use {
 			r.Values[k] = nf(vals[i])
+			if ats[i].Valid && vals[i].Valid {
+				r.At[k] = time.Unix(ats[i].Int64, 0).Format("15:04")
+			}
 		}
 		out = append(out, r)
 	}

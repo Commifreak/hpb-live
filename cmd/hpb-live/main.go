@@ -47,7 +47,8 @@ func main() {
 		logx.Warnf("authentication is disabled (AUTH_DISABLED=true)")
 	}
 
-	st, err := store.Open(cfg.DataDir, collector.MetricKeys, cfg.RetentionRaw, cfg.RetentionMinute, cfg.RetentionHour)
+	st, err := store.Open(cfg.DataDir, collector.MetricKeys, cfg.RetentionRaw, cfg.RetentionMinute, cfg.RetentionHour,
+		store.DailyFromAverage(collector.DailyAverageKeys...))
 	if err != nil {
 		logx.Errorf("database: %v", err)
 		os.Exit(1)
