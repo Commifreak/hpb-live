@@ -20,7 +20,9 @@ It runs as a small sidecar container next to the HPB and shows, updated every 5 
   host CPU, load, memory and kernel file handles
 - **Signaling internals**: WebSocket RTT of clients, request rate/latency/errors towards
   Nextcloud, message rate, publishers/subscribers by type, Janus connection state
-- **History** (15 minutes … 1 year) and **daily peaks**, stored in SQLite
+- **History** (15 minutes … 1 year) and **daily peaks** with the time they happened, stored in
+  SQLite. Packet loss counts as the highest 1-minute average of the day, so that a few seconds
+  of loss (e.g. while a client reconnects) do not stand for the whole day
 - **Warnings** for an unreachable signaling server or Janus, file descriptor usage above
   80 %, connections with high packet loss, failed ICE, UDP receive buffer drops
 - Optional **Prometheus** endpoint (off by default) and a **redacted debug bundle**
@@ -409,6 +411,7 @@ The TURN test adds `hpb_live_turn_check_ok{transport,port}`, `hpb_live_turn_allo
 | “Cannot read file descriptors” | hpb-live does not run with the UID of the HPB processes: use the `user:` value from the message (AIO talk: `"1000:122"`) |
 | Dashboard unreachable after an HPB update | `docker compose up -d --force-recreate hpb-live` |
 | Header shows “polling” instead of “live” | The live stream (`/api/live`, Server-Sent Events) delivers nothing, so the dashboard polls every few seconds instead and reconnects the stream with backoff. Usually a proxy buffers or compresses it: `proxy_buffering off;` and no `gzip` for `text/event-stream`; antivirus or corporate web filters on the client can do the same |
+| High packet loss in the daily peaks, but calls were fine | The daily peak is the worst minute of the day; hover the value or look at the time next to it, then at the *Packet loss* chart (range 24h, the tooltip shows the maximum) around that time. A single peak while someone joined, left or reconnected is harmless; loss that lasts for minutes is not |
 | Header shows “no updates for …” | Neither the stream nor polling gets data: hpb-live is not running or not reachable (e.g. stopped after an HPB restart, see step 2) |
 
 Almost all media connections show as **TURN** relayed: this is expected with the AIO
