@@ -33,7 +33,8 @@
 
 ## Before committing
 
-`gofmt -l .` (must be empty), `go vet ./...`, `go test ./...`.
+`gofmt -l .` (must be empty), `go vet ./...`, `go test ./...`, and after dependency or Go
+updates `go run golang.org/x/vuln/cmd/govulncheck@latest ./...` (with the newest Go 1.26.x).
 
 ## Behaviour that must not change silently
 

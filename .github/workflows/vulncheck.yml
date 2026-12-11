@@ -1,0 +1,25 @@
+name: vulncheck
+
+# Weekly check of main for newly published Go vulnerabilities (the build
+# workflow checks every push and pull request). A failed run is reported to
+# the repository owner by GitHub. Fix: update the module named in the log
+# (go get <module>@<fixed version> && go mod tidy), or wait for the image
+# rebuild if only the Go version is affected.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
