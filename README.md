@@ -427,8 +427,13 @@ server itself; relayed connections are visible through Janus.
 
 ```bash
 go test ./...
+go run golang.org/x/vuln/cmd/govulncheck@latest ./...   # known vulnerabilities
 docker build -t hpb-live .
 ```
+
+CI runs `govulncheck` on every push and pull request and once a week on `main`. The image is
+built with the newest Go 1.26 patch release; Go security fixes reach `:edge` with the next
+push to `main`.
 
 ### Images and tags
 
